@@ -354,7 +354,7 @@ PUT(D, 4)`;
       });
 
       expect(provider.getModel()).toBe(NVIDIA_DEFAULT_MODEL);
-      expect(provider.getModel()).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+      expect(provider.getModel()).toBe("z-ai/glm-5-3");
 
       await provider.generateTeachingResponse({
         prompt: "Explain Binary Search",

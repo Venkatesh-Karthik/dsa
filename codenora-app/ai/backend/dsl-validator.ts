@@ -6,6 +6,8 @@
  */
 
 import type { TeachingRequest, TeachingResponse } from "../teaching-contract";
+import type { NormalizedUserIntent } from "../intelligence/user-intent-normalizer";
+import { verifyTeachingPlanIntegrity } from "./teaching-intent-gate";
 import type {
   SemanticColor,
   SemanticFill,
@@ -1115,6 +1117,13 @@ export function normalizeTeachingResponse(input: unknown): unknown {
     };
   }
   const res = { ...(input as Record<string, unknown>) };
+
+  if ((input as any).intent && typeof (input as any).intent === "object") {
+    res.intent = (input as any).intent;
+    if (!res.topic && (input as any).intent.concept) {
+      res.topic = String((input as any).intent.concept);
+    }
+  }
 
   // If model returned a single VisualAction directly (e.g. { type: "create_tree", ... })
   if (
@@ -2331,6 +2340,7 @@ export function repairOrReorderActionsDetails<T = Record<string, unknown>>(
 export interface TeachingResponseValidationOptions {
   existingIds?: string[];
   validateReferences?: boolean;
+  expectedIntent?: NormalizedUserIntent;
 }
 
 /**
@@ -2579,6 +2589,26 @@ export function validateTeachingResponse(
           "Field 'lesson.steps' must be an array of TeachingStep objects.",
         );
       }
+    }
+  }
+
+  if (res.intent !== undefined) {
+    if (!res.intent || typeof res.intent !== "object" || Array.isArray(res.intent)) {
+      errors.push("Field 'intent', if provided, must be an object.");
+    } else {
+      const intentObj = res.intent as Record<string, unknown>;
+      if (typeof intentObj.concept !== "string" || !intentObj.concept.trim()) {
+        errors.push("Field 'intent.concept' must be a non-empty string.");
+      }
+    }
+  }
+
+  if (options?.expectedIntent) {
+    const integrity = verifyTeachingPlanIntegrity(options.expectedIntent, res as any);
+    if (!integrity.valid) {
+      errors.push(
+        `Teaching plan failed intent integrity check: ${integrity.mismatchReason || "User intent mismatch"}`,
+      );
     }
   }
 

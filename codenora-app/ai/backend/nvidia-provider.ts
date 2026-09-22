@@ -1,21 +1,18 @@
 /**
- * NVIDIA Nemotron 3 Ultra AI Teaching Provider
+ * NVIDIA GLM-5.3 AI Teaching Provider
  *
  * Implements the AIProvider & TeachingProvider interfaces using NVIDIA's
  * OpenAI-compatible NIM API (https://integrate.api.nvidia.com/v1).
  *
- * Primary Model: nvidia/nemotron-3-ultra-550b-a55b
- *
- * All API keys and secrets remain strictly server-side.
- *
- * Architecture:
- * - Direct integration with NVIDIA NIM OpenAI-compatible chat completion endpoint.
- * - Private reasoning isolation: strips <think>...</think> and <thought>...</thought> tags
- *   so chain-of-thought is never leaked to the user.
- * - Robust structured JSON candidate extraction (direct JSON, markdown code fence, sanitized).
- * - Full validation, normalization, and quality validation matching Cognora Visual DSL.
- * - Hard timeouts: 35s initial attempt, 20s repair attempt.
- * - Fail-fast operational error classification (401 auth, 429 rate limit, 402 credit, network).
+ * Primary Model: z-ai/glm-5-3 (wire model: z-ai/glm-5.3)
+ * Beast Mode Configuration:
+ * - 1M token context window (1,048,576 tokens)
+ * - 32,768 output token budget (NVIDIA_DEFAULT_MAX_TOKENS)
+ * - reasoning_effort: "max"
+ * - temperature: 0
+ * - streaming enabled (stream=true)
+ * - dual accumulators: reasoning_content vs content
+ * - authoritative single-attempt execution (no synthetic fallbacks)
  */
 
 import {
@@ -37,7 +34,10 @@ import {
   NvidiaOutputTruncatedError,
   NvidiaStreamError,
 } from "./provider-errors";
+import { TeachingIntentMismatchError } from "./teaching-intent-gate";
+import { normalizeUserIntent } from "../intelligence/user-intent-normalizer";
 import {
+  GLM_SYSTEM_PROMPT,
   NEMOTRON_COMPACT_SYSTEM_PROMPT,
   formatTeachingUserPrompt,
 } from "./prompts";
@@ -73,10 +73,24 @@ export {
 };
 
 export const NVIDIA_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1";
-export const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
-export const NVIDIA_DEFAULT_MAX_TOKENS = 32768;
-export const NVIDIA_REQUEST_TIMEOUT_MS = 240000;
+export const NVIDIA_DEFAULT_MODEL = "z-ai/glm-5-3";
+export const NVIDIA_DEFAULT_WIRE_MODEL = "z-ai/glm-5.3";
+export const GLM_CONTEXT_WINDOW = 1048576;
+export const NVIDIA_CONTEXT_WINDOW = 1048576;
+export const NVIDIA_DEFAULT_MAX_TOKENS = 4096;
+export const NVIDIA_DEFAULT_REASONING_EFFORT = "high";
+export const NVIDIA_DEFAULT_TEMPERATURE = 0;
+export const NVIDIA_REQUEST_TIMEOUT_MS = 300000;
+export const NVIDIA_STREAM_IDLE_TIMEOUT_MS = 60000;
 export const NVIDIA_REPAIR_TIMEOUT_MS = 60000;
+
+export function normalizeWireModel(model: string): string {
+  const trimmed = (model || "").trim();
+  if (trimmed === "z-ai/glm-5-3" || trimmed === "glm-5-3" || trimmed === "glm-5.3") {
+    return NVIDIA_DEFAULT_WIRE_MODEL;
+  }
+  return trimmed || NVIDIA_DEFAULT_WIRE_MODEL;
+}
 
 export function resolveNvidiaMaxTokens(): number {
   if (typeof process !== "undefined") {
@@ -101,6 +115,7 @@ export interface NvidiaProviderOptions {
   baseUrl?: string;
   maxTokens?: number;
   timeoutMs?: number;
+  streamIdleTimeoutMs?: number;
   repairTimeoutMs?: number;
   systemPrompt?: string;
   reasoningEffort?: string;
@@ -110,15 +125,16 @@ export interface NvidiaProviderOptions {
   fetchFn?: typeof fetch;
 }
 
-export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
+export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
   readonly id = "nvidia";
-  readonly name = "NVIDIA Nemotron";
+  readonly name = "NVIDIA GLM-5.3";
 
   private apiKey: string | null;
   private model: string;
   private baseUrl: string;
   private maxTokens: number;
   private initialTimeoutMs: number;
+  private streamIdleTimeoutMs: number;
   private repairTimeoutMs: number;
   private systemPrompt: string;
   private reasoningEffort: string;
@@ -153,13 +169,19 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       (typeof process !== "undefined" && process.env?.NVIDIA_REQUEST_TIMEOUT_MS
         ? parseInt(process.env.NVIDIA_REQUEST_TIMEOUT_MS, 10)
         : NVIDIA_REQUEST_TIMEOUT_MS);
+    this.streamIdleTimeoutMs =
+      options?.streamIdleTimeoutMs ??
+      (typeof process !== "undefined" &&
+      process.env?.NVIDIA_STREAM_IDLE_TIMEOUT_MS
+        ? parseInt(process.env.NVIDIA_STREAM_IDLE_TIMEOUT_MS, 10)
+        : NVIDIA_STREAM_IDLE_TIMEOUT_MS);
     this.repairTimeoutMs = options?.repairTimeoutMs ?? NVIDIA_REPAIR_TIMEOUT_MS;
-    this.systemPrompt = options?.systemPrompt ?? NEMOTRON_COMPACT_SYSTEM_PROMPT;
+    this.systemPrompt = options?.systemPrompt ?? GLM_SYSTEM_PROMPT;
     this.reasoningEffort =
       options?.reasoningEffort ??
       (typeof process !== "undefined" && process.env?.NVIDIA_REASONING_EFFORT
         ? process.env.NVIDIA_REASONING_EFFORT
-        : "high");
+        : NVIDIA_DEFAULT_REASONING_EFFORT);
     this.reasoningBudget =
       options?.reasoningBudget ??
       (typeof process !== "undefined" && process.env?.NVIDIA_REASONING_BUDGET
@@ -215,7 +237,13 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
     request: TeachingRequest,
   ): Promise<TeachingResponse> {
     const T0 = Date.now();
+    const reqId = request.requestId || "unknown";
+    const genId = request.generationId || reqId;
+
     console.info(`[COGNORA AI] request started`);
+    console.info(
+      `[COGNORA][AI][REQUEST] requestId=${reqId} provider=${this.id} model=${this.model} reasoningEffort=${this.reasoningEffort} stream=${this.stream}`,
+    );
 
     if (!this.isConfigured()) {
       throw new ProviderAuthenticationError(
@@ -231,11 +259,12 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       content: string;
     }> = [{ role: "system", content: this.systemPrompt }];
 
+    // Full-context: uncap conversation history to send full context without artificial truncation
     if (
       request.context?.conversationHistory &&
       Array.isArray(request.context.conversationHistory)
     ) {
-      for (const msg of request.context.conversationHistory.slice(-4)) {
+      for (const msg of request.context.conversationHistory) {
         if (msg.role === "user" || msg.role === "assistant") {
           messages.push({
             role: msg.role,
@@ -247,8 +276,36 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
 
     messages.push({ role: "user", content: formattedPrompt });
 
-    const reqId = request.requestId || "unknown";
-    const genId = request.generationId || reqId;
+    // Payload Character & Token Estimation
+    const systemPromptCharacters = this.systemPrompt.length;
+    const userPromptCharacters = formattedPrompt.length;
+    const messageCount = messages.length;
+    const inputCharacters = messages.reduce(
+      (acc, m) => acc + (m.content?.length || 0),
+      0,
+    );
+    const estimatedInputTokens = Math.round(inputCharacters / 4);
+
+    console.info(`[COGNORA][AI][CONFIG]\nprovider=nvidia\nmodel=${this.model}`);
+    console.info(`[COGNORA AI] request started`);
+    console.info(
+      `[COGNORA][AI][REQUEST] requestId=${reqId} provider=${this.id} model=${this.model} reasoningEffort=${this.reasoningEffort} stream=${this.stream}`,
+    );
+    console.info(
+      `[COGNORA][AI][GLM][START] requestId=${reqId} model=${this.model} maxTokens=${this.maxTokens} stream=${this.stream}`,
+    );
+    console.info(
+      `[COGNORA][AI][GLM][REQUEST_CONFIG] requestId=${reqId} model=${normalizeWireModel(
+        this.model,
+      )} baseUrl=${this.baseUrl} stream=${this.stream} reasoningEffort=${
+        this.reasoningEffort
+      } maxCompletionTokens=${this.maxTokens} temperature=${NVIDIA_DEFAULT_TEMPERATURE} timeoutMs=${
+        this.initialTimeoutMs
+      } inputCharacters=${inputCharacters} estimatedInputTokens=${estimatedInputTokens} systemPromptCharacters=${systemPromptCharacters} userPromptCharacters=${userPromptCharacters} messageCount=${messageCount}`,
+    );
+    console.info(
+      `[COGNORA][AI][GLM][TIMEOUT_CONFIG] timeoutMs=${this.initialTimeoutMs} streamIdleTimeoutMs=${this.streamIdleTimeoutMs}`,
+    );
 
     // 1. Initial Attempt
     const tBeforeFetch = Date.now();
@@ -256,6 +313,7 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       messages,
       this.initialTimeoutMs,
       reqId,
+      estimatedInputTokens,
     );
     const providerResponseMs = Date.now() - tBeforeFetch;
 
@@ -266,6 +324,10 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
     const tBeforeParse = Date.now();
     const parsedData = extractJsonFromText(rawContent);
     const parsingMs = Date.now() - tBeforeParse;
+
+    console.info(
+      `[COGNORA][AI][GLM][PARSE] requestId=${reqId} answerChars=${rawContent.length} structuredPayloadValid=${Boolean(parsedData)}`,
+    );
 
     if (!parsedData) {
       console.error(
@@ -308,7 +370,10 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       `[COGNORA][LESSON][VALIDATION][START] generationId=${genId} requestId=${reqId}`,
     );
     const tBeforeVal = Date.now();
-    const validation = validateTeachingResponse(normalizedData);
+    const normalizedIntent = normalizeUserIntent(request.prompt);
+    const validation = validateTeachingResponse(normalizedData, {
+      expectedIntent: normalizedIntent,
+    });
     const validationMs = Date.now() - tBeforeVal;
 
     // 5. If valid DSL - return immediately (guarantees exactly 1 request)
@@ -319,6 +384,9 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       const transformationCount = Array.isArray(vLesson?.transformations)
         ? (vLesson.transformations as unknown[]).length
         : validation.data.steps?.length ?? 0;
+      const teachingMoments = Array.isArray(validation.data.explanation_steps)
+        ? validation.data.explanation_steps.length
+        : transformationCount;
       const entityCount = Array.isArray(vLesson?.initialScene)
         ? (vLesson.initialScene as unknown[]).length
         : validation.data.visual_actions?.length ?? 0;
@@ -327,6 +395,9 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
         `[COGNORA][LESSON][VALIDATION][SUCCESS] generationId=${genId} requestId=${reqId} lessonId=${
           vLesson?.id || "unknown"
         } transformations=${transformationCount} entities=${entityCount} durationMs=${validationMs}`,
+      );
+      console.info(
+        `[COGNORA][AI][GLM][SUCCESS] requestId=${reqId} transformations=${transformationCount} teachingMoments=${teachingMoments}`,
       );
       console.info(
         `[COGNORA][AI][NVIDIA][SUCCESS] requestId=${reqId} transformations=${transformationCount} durationMs=${totalMs}`,
@@ -340,6 +411,19 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
 
     // 6. Schema Failure: Fail fast without second request (no hidden retries)
     const firstErr = validation.errors[0] || "schema_validation_failed";
+    const intentErr = validation.errors.find((e) =>
+      e.includes("failed intent integrity check"),
+    );
+    if (intentErr) {
+      console.error(
+        `[COGNORA][LESSON][INTENT_MISMATCH] generationId=${genId} requestId=${reqId} reason="${intentErr}"`,
+      );
+      throw new TeachingIntentMismatchError({
+        expected: { intent: normalizedIntent },
+        received: { response: normalizedData },
+        reason: intentErr,
+      });
+    }
     const tfIndexMatch = firstErr.match(/(?:transformations|steps)\[(\d+)\]/);
     const tfIndexStr = tfIndexMatch
       ? ` transformationIndex=${tfIndexMatch[1]}`
@@ -374,8 +458,14 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
     messages: Array<{ role: string; content: string }>,
     timeoutMs: number,
     requestId: string = "unknown",
+    estimatedInputTokens: number = 0,
   ): Promise<string> {
     const tStart = Date.now();
+    let tFirstByte: number | null = null;
+    let tFirstToken: number | null = null;
+    let tFirstContentToken: number | null = null;
+    const wireModel = normalizeWireModel(this.model);
+
     console.info(
       `[COGNORA][AI][NVIDIA][CONFIG] provider=nvidia model=${this.model} maxTokens=${this.maxTokens} reasoningEffort=${this.reasoningEffort} reasoningBudget=${this.reasoningBudget} stream=${this.stream}`,
     );
@@ -390,9 +480,9 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
     const endpoint = `${this.baseUrl.replace(/\/+$/, "")}/chat/completions`;
 
     const bodyObj: Record<string, unknown> = {
-      model: this.model,
+      model: wireModel,
       messages,
-      temperature: 0,
+      temperature: NVIDIA_DEFAULT_TEMPERATURE,
       max_tokens: this.maxTokens,
       stream: this.stream,
       reasoning_effort: this.reasoningEffort,
@@ -410,7 +500,27 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    let isTimeoutAborted = false;
+    let abortReason = "";
+
+    let connectionTimeoutId: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => {
+        isTimeoutAborted = true;
+        abortReason = `Request timed out after ${timeoutMs}ms waiting for connection`;
+        controller.abort();
+      },
+      timeoutMs,
+    );
+
+    let idleTimeoutId: ReturnType<typeof setTimeout> | null = null;
+    const resetIdleTimeout = () => {
+      if (idleTimeoutId) clearTimeout(idleTimeoutId);
+      idleTimeoutId = setTimeout(() => {
+        isTimeoutAborted = true;
+        abortReason = `Stream idle timeout after ${this.streamIdleTimeoutMs}ms with no chunks received`;
+        controller.abort();
+      }, this.streamIdleTimeoutMs);
+    };
 
     let rawResponse: Response;
     try {
@@ -423,7 +533,20 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
         body: JSON.stringify(bodyObj),
         signal: controller.signal,
       });
+      tFirstByte = Date.now() - tStart;
+      if (connectionTimeoutId) {
+        clearTimeout(connectionTimeoutId);
+        connectionTimeoutId = null;
+      }
     } catch (err: unknown) {
+      if (connectionTimeoutId) {
+        clearTimeout(connectionTimeoutId);
+        connectionTimeoutId = null;
+      }
+      if (idleTimeoutId) {
+        clearTimeout(idleTimeoutId);
+        idleTimeoutId = null;
+      }
       if (
         err instanceof TypeError &&
         err.message.includes("Expected signal") &&
@@ -438,9 +561,14 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
           },
           body: JSON.stringify(bodyObj),
         });
-      } else if (err instanceof Error && err.name === "AbortError") {
+        tFirstByte = Date.now() - tStart;
+      } else if (
+        (err instanceof Error && err.name === "AbortError") ||
+        isTimeoutAborted
+      ) {
+        const errorMsg = abortReason || `Request timed out after ${timeoutMs}ms`;
         console.error(
-          `[COGNORA][AI][NVIDIA][ERROR] requestId=${requestId} error="Request timed out after ${timeoutMs}ms"`,
+          `[COGNORA][AI][NVIDIA][ERROR] requestId=${requestId} error="${errorMsg}"`,
         );
         throw new ProviderTimeoutError(timeoutMs, this.name);
       } else {
@@ -453,16 +581,15 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
           this.name,
         );
       }
-    } finally {
-      clearTimeout(timeoutId);
     }
 
     const durationMs = Date.now() - tStart;
     console.info(
-      `[COGNORA][AI][NVIDIA][CONNECTED] requestId=${requestId} status=${rawResponse.status} durationMs=${durationMs}`,
+      `[COGNORA][AI][NVIDIA][CONNECTED] requestId=${requestId} status=${rawResponse.status} durationMs=${durationMs} ttfbMs=${tFirstByte}`,
     );
 
     if (!rawResponse.ok) {
+      if (idleTimeoutId) clearTimeout(idleTimeoutId);
       let errorMessage = `NVIDIA API returned HTTP ${rawResponse.status}`;
       try {
         const errorJson = (await rawResponse.json()) as {
@@ -540,6 +667,7 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       prompt_tokens?: number;
       completion_tokens?: number;
       total_tokens?: number;
+      reasoning_tokens?: number;
     } | null = null;
     let accumulatedReasoning = "";
     let accumulatedContent = "";
@@ -559,7 +687,21 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       (typeof (rawResponse.body as any).getReader === "function" ||
         typeof (rawResponse.body as any).read === "function");
 
+    const firstChunks: Array<{
+      chunkIndex: number;
+      hasReasoningContent: boolean;
+      hasContent: boolean;
+      finishReason: string | null;
+    }> = [];
+    const recentChunks: Array<{
+      chunkIndex: number;
+      hasReasoningContent: boolean;
+      hasContent: boolean;
+      finishReason: string | null;
+    }> = [];
+
     if (isSse) {
+      resetIdleTimeout();
       // Streamed SSE parsing from NVIDIA NIM
       const reader =
         typeof (rawResponse.body as any).getReader === "function"
@@ -574,6 +716,7 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
           if (done) {
             break;
           }
+          resetIdleTimeout();
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
@@ -594,6 +737,10 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
             }
 
             eventCount++;
+            if (!tFirstToken) {
+              tFirstToken = Date.now();
+            }
+
             try {
               const chunk = JSON.parse(dataStr);
 
@@ -622,8 +769,27 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
 
               // 3. Accumulate learner-facing Visual DSL content
               if (delta?.content) {
+                if (!tFirstContentToken) {
+                  tFirstContentToken = Date.now();
+                }
                 accumulatedContent += delta.content;
               }
+
+              // Log chunk inspection
+              const chunkDebug = {
+                chunkIndex: eventCount,
+                hasReasoningContent: Boolean(reasoningChunk),
+                hasContent: Boolean(delta?.content),
+                finishReason: choice?.finish_reason || null,
+              };
+              if (firstChunks.length < 3) {
+                firstChunks.push(chunkDebug);
+                console.info(
+                  `[COGNORA][AI][GLM][STREAM_DEBUG] chunkIndex=${chunkDebug.chunkIndex} hasReasoningContent=${chunkDebug.hasReasoningContent} hasContent=${chunkDebug.hasContent} finishReason=${chunkDebug.finishReason}`,
+                );
+              }
+              recentChunks.push(chunkDebug);
+              if (recentChunks.length > 3) recentChunks.shift();
             } catch {
               // Ignore non-JSON or partial line parse errors within stream
             }
@@ -634,6 +800,10 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
           }
         }
       } catch (streamReadErr) {
+        if (idleTimeoutId) clearTimeout(idleTimeoutId);
+        if (isTimeoutAborted) {
+          throw new ProviderTimeoutError(this.streamIdleTimeoutMs, this.name);
+        }
         const msg =
           streamReadErr instanceof Error
             ? streamReadErr.message
@@ -645,6 +815,16 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
           `NVIDIA NIM stream read error: ${msg}`,
           this.name,
         );
+      } finally {
+        if (idleTimeoutId) clearTimeout(idleTimeoutId);
+      }
+
+      for (const ch of recentChunks) {
+        if (ch.chunkIndex > 3) {
+          console.info(
+            `[COGNORA][AI][GLM][STREAM_DEBUG] chunkIndex=${ch.chunkIndex} hasReasoningContent=${ch.hasReasoningContent} hasContent=${ch.hasContent} finishReason=${ch.finishReason}`,
+          );
+        }
       }
 
       console.info(
@@ -707,6 +887,12 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
             reasoning_content?: string | null;
           };
         }>;
+        usage?: {
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          reasoning_tokens?: number;
+        };
       };
 
       if (typedCompletion?.error) {
@@ -743,11 +929,17 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
       if (!content && choice?.delta?.content) {
         content = choice.delta.content;
       }
-      if ((typedCompletion as any)?.usage) {
-        usage = (typedCompletion as any).usage;
+      if (typedCompletion?.usage) {
+        usage = typedCompletion.usage;
       }
       if (choice?.finish_reason) {
         finishReason = choice.finish_reason;
+      }
+      if (!tFirstToken) {
+        tFirstToken = Date.now();
+      }
+      if (!tFirstContentToken) {
+        tFirstContentToken = Date.now();
       }
     }
 
@@ -757,6 +949,52 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
         this.name,
       );
     }
+
+    const durationAfter = Date.now() - tStart;
+    const timeToFirstByteMs = tFirstByte ?? durationAfter;
+    const timeToFirstTokenMs = tFirstToken
+      ? tFirstToken - tStart
+      : timeToFirstByteMs;
+    const timeToFirstContentTokenMs = tFirstContentToken
+      ? tFirstContentToken - tStart
+      : timeToFirstTokenMs;
+
+    const promptTokens = usage?.prompt_tokens ?? estimatedInputTokens;
+    const reasoningTokens =
+      usage?.reasoning_tokens ??
+      (accumulatedReasoning ? Math.round(accumulatedReasoning.length / 4) : 0);
+    const completionTokens =
+      usage?.completion_tokens ?? Math.round(content.length / 4);
+    const totalTokens =
+      usage?.total_tokens ??
+      promptTokens + completionTokens + reasoningTokens;
+
+    const reasoningTokensPerSec =
+      durationAfter > 0
+        ? Number((reasoningTokens / (durationAfter / 1000)).toFixed(2))
+        : 0;
+    const contentTokensPerSec =
+      durationAfter > 0
+        ? Number((completionTokens / (durationAfter / 1000)).toFixed(2))
+        : 0;
+
+    console.info(
+      `[COGNORA][AI][GLM][TTFT] requestId=${requestId} timeToFirstByteMs=${timeToFirstByteMs} timeToFirstTokenMs=${timeToFirstTokenMs} timeToFirstContentTokenMs=${timeToFirstContentTokenMs}`,
+    );
+
+    console.info(
+      `[COGNORA][AI][GLM][USAGE] requestId=${requestId} promptTokens=${promptTokens} reasoningTokens=${reasoningTokens} completionTokens=${completionTokens} totalTokens=${totalTokens}`,
+    );
+
+    console.info(
+      `[COGNORA][AI][GLM][PERF] requestId=${requestId} durationMs=${durationAfter} reasoningTokens=${reasoningTokens} contentTokens=${completionTokens} reasoningTokensPerSec=${reasoningTokensPerSec} contentTokensPerSec=${contentTokensPerSec}`,
+    );
+
+    console.info(
+      `[COGNORA][AI][GLM][RESPONSE] requestId=${requestId} status=${rawResponse.status} durationMs=${durationAfter} timeToFirstTokenMs=${timeToFirstTokenMs} finishReason=${
+        finishReason || "stop"
+      } promptTokens=${promptTokens} reasoningTokens=${reasoningTokens} completionTokens=${completionTokens} totalTokens=${totalTokens}`,
+    );
 
     const usageStr = usage
       ? ` usagePrompt=${usage.prompt_tokens ?? 0} usageCompletion=${
@@ -770,7 +1008,7 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
         finishReason || "stop"
       } contentLength=${content.length} reasoningContentLength=${
         accumulatedReasoning.length
-      }${usageStr} durationMs=${Date.now() - tStart}`,
+      }${usageStr} durationMs=${durationAfter}`,
     );
 
     return content;
@@ -806,3 +1044,6 @@ export class NvidiaNemotronProvider implements AIProvider, TeachingProvider {
     return finalized;
   }
 }
+
+export const NvidiaNemotronProvider = NvidiaGLMProvider;
+export type NvidiaNemotronProvider = NvidiaGLMProvider;

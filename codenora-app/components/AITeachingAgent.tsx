@@ -2217,9 +2217,24 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         rawMsg.includes("can only afford") ||
         rawMsg.includes("quota exceeded");
 
+      const isIntentMismatch =
+        errCode === "TEACHING_INTENT_MISMATCH" ||
+        rawMsg.includes("intent integrity check") ||
+        rawMsg.includes("Teaching plan integrity check failed") ||
+        rawMsg.includes("failed intent integrity check");
+
+      const isAlgorithmValidation =
+        errCode === "ALGORITHM_VALIDATION_ERROR" ||
+        rawMsg.includes("Algorithm invariant validation failed") ||
+        rawMsg.includes("invariant validation failed");
+
       // Part 15 Error Taxonomy Classification
       let taxonomyCategory: string;
-      if (
+      if (isIntentMismatch) {
+        taxonomyCategory = "TEACHING_INTENT_MISMATCH";
+      } else if (isAlgorithmValidation) {
+        taxonomyCategory = "ALGORITHM_VALIDATION_ERROR";
+      } else if (
         errCode === "NVIDIA_EMPTY_COMPLETION" ||
         rawMsg.includes("empty completion")
       ) {
@@ -2298,7 +2313,13 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       );
 
       let friendlyError: string;
-      if (isAuth) {
+      if (isIntentMismatch) {
+        errCode = "TEACHING_INTENT_MISMATCH";
+        friendlyError = `Teaching plan did not match your requested concept or operation: ${rawMsg}`;
+      } else if (isAlgorithmValidation) {
+        errCode = "ALGORITHM_VALIDATION_ERROR";
+        friendlyError = `Algorithm invariant verification failed: ${rawMsg}`;
+      } else if (isAuth) {
         errCode = "AUTHENTICATION_ERROR";
         friendlyError =
           "AI provider authentication failed. Check API key configuration.";

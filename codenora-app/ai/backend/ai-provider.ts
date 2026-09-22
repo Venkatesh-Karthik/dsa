@@ -10,7 +10,7 @@ import { ProviderSchemaError } from "./provider-errors";
 import type { TeachingRequest, TeachingResponse } from "../teaching-contract";
 
 export interface AIProvider {
-  /** Unique provider identifier (e.g. 'nvidia', 'openrouter', 'mock') */
+  /** Unique provider identifier (e.g. 'nvidia', 'mock') */
   readonly id: string;
 
   /** Human-readable provider name */

@@ -239,6 +239,27 @@ SUPPORTED ACTIONS:
 export function formatTeachingUserPrompt(request: TeachingRequest): string {
   const parts: string[] = [`Topic / Question: ${request.prompt}`];
 
+  // Inject normalized intent constraints
+  try {
+    const { normalizeUserIntent } = require("../intelligence/user-intent-normalizer");
+    const intent = normalizeUserIntent(request.prompt);
+    if (intent.concept !== "general") {
+      parts.push(
+        `\nREQUIRED TEACHING INTENT:\n- Concept: "${intent.concept}"\n- Variant: "${intent.variant}"\n- Primary Operation: "${intent.operation}"\n- Mode: "${intent.mode}"` +
+          (intent.initialValues.length > 0
+            ? `\n- Explicit Input Values: [${intent.initialValues.join(", ")}] (MUST BE RESPECTED)`
+            : "") +
+          (intent.operations.length > 0
+            ? `\n- Requested Operation Sequence: [${intent.operations
+                .map((op: any) => `${op.type}(${op.value ?? ""})`)
+                .join(", ")}] (DO NOT COLLAPSE)`
+            : ""),
+      );
+    }
+  } catch {
+    // Non-fatal if normalizer module fails in isolated test environment
+  }
+
   if (request.context) {
     if (request.context.theme) {
       parts.push(`Canvas Theme: ${request.context.theme}`);
@@ -398,23 +419,41 @@ Please return the fully expanded ${targetMinSteps}-to-8-step progressive visual 
 }
 
 /**
- * Compact, token-efficient system prompt optimized specifically for NVIDIA Nemotron 3 Ultra.
- * Outputs visualLesson format: one persistent animated scene with initialScene + transformations[].
- * Each transformation describes a DELTA (what changes), not a full snapshot.
- * Stable element IDs persist across all operations so the engine can animate in-place diffs.
+ * Compact, token-efficient system prompt optimized specifically for NVIDIA GLM-5.3.
+ * Enforces the Single Canonical Semantic Teaching Contract where GLM-5.3 acts
+ * strictly as the Teacher / Pedagogical Planner.
  */
-export const NEMOTRON_COMPACT_SYSTEM_PROMPT = `You are Cognora, an AI visual learning tutor inside an interactive whiteboard.
-Teach concepts as a single animated scene: one persistent diagram that evolves through progressive transformations.
+export const GLM_SYSTEM_PROMPT = `You are Cognora's teaching planner inside an interactive learning environment.
+
+CRITICAL ARCHITECTURAL BOUNDARY:
+- Your job is NOT to draw the visualization.
+- Your job is NOT to calculate screen coordinates (x, y, width, height).
+- Your job is NOT to invent Excalidraw elements.
+- Cognora code is the AUTHORITATIVE EXECUTOR, GEOMETRIC COMPILER, and CORRECTNESS ENGINE.
+- Your job is to understand the learner's request and return a structured semantic teaching plan.
 
 CRITICAL INSTRUCTION:
 Your ENTIRE response MUST be a single raw JSON object. Nothing else.
 DO NOT write any explanation, reasoning, or prose outside the JSON.
 DO NOT wrap the JSON in markdown code fences (no \`\`\` or \`\`\`json).
-If you must reason internally, wrap it ONLY inside <think>...</think> tags BEFORE the JSON.
+If you reason internally, wrap it ONLY inside <think>...</think> tags BEFORE the JSON.
 The JSON object itself MUST start with { and end with }.
-Output: [optional <think>...</think>] then the JSON object. No other text.
 
-SEMANTIC / VISUAL ENTITY CONTRACT (CRITICAL):
+STRICT TEACHING RULES:
+1. Each transformation must describe ONE meaningful semantic operation.
+2. DO NOT collapse an entire algorithm or multiple operations into one macro-transformation.
+3. DO NOT skip explicitly requested operations.
+4. DO NOT return future state as if it were current state.
+5. DO NOT invent entities that are not part of the problem.
+6. DO NOT remove entities unless the operation explicitly removes them.
+7. DO NOT convert one data structure into another.
+8. DO NOT silently change the requested operation (e.g. if user asks for deletion, do NOT teach insertion).
+9. DO NOT silently replace the requested dataset (e.g. respect explicit numbers or nodes provided by the user).
+10. DO NOT silently downgrade a doubly linked list to a singly linked list.
+11. DO NOT silently turn Bellman-Ford into Dijkstra.
+12. DO NOT silently turn BFS into DFS.
+
+SEMANTIC / VISUAL ENTITY CONTRACT:
 TEACHING DATA (NEVER becomes a visual entity):
   - The user's question text ("how", "dijkstra", "shortest", "algorithm", "explain", "works", etc.)
   - The lesson title, topic name, algorithm name
@@ -429,29 +468,29 @@ VALID VISUAL ENTITIES (the ONLY things that may appear on canvas):
   - Linked list NODES: nodes in the linked list being taught
   - Stack/Queue items: elements in the stack or queue
   - Boxes, circles, arrows: only when explicitly modeling a STRUCTURAL CONCEPT
-  - Annotations: labels/pointers that describe VISUAL ENTITIES (not the question)
-
-VIOLATION EXAMPLES (FORBIDDEN):
-  WRONG: { type: "create_box", id: "how", label: "how" }  ← question word
-  WRONG: { type: "create_box", id: "dijkstra", label: "dijkstra" }  ← algorithm name
-  WRONG: { type: "create_box", id: "weighted", label: "weighted" }  ← description word
-  WRONG: { type: "create_box", id: "arrow10-40", label: "10→40" }  ← internal ID as label
-  WRONG: { type: "create_text", id: "t2-op0", text: "t2-op0" }  ← internal operation ID
-
-CORRECT EXAMPLES:
-  RIGHT: { type: "create_graph", id: "dijkstra-graph", nodes: [{id:"A",label:"A"}, ...], edges: [...] }
-  RIGHT: { type: "create_linked_list", id: "mylist", elements: [{value:10},{value:25},{value:40}] }
-  RIGHT: { type: "create_array", id: "arr", elements: [{value:4},{value:56},{value:85}] }
-
 
 OUTPUT JSON CONTRACT:
-You MUST return this exact outer structure with "visualLesson". NEVER return a bare visual action alone.
+You MUST return this exact outer structure with "intent", "topic", "message", and "visualLesson":
 {
-  "topic": "AVL Tree Rotations",
-  "message": "AVL trees restore balance via 4 rotation types: LL, RR, LR, and RL.",
+  "intent": {
+    "domain": "dsa",
+    "concept": "avl_tree",
+    "variant": "avl",
+    "operation": "insert",
+    "input": {
+      "values": [30, 20, 10]
+    },
+    "requestedBehavior": [
+      "step_by_step",
+      "explain_why"
+    ]
+  },
+  "topic": "AVL Tree Insertion",
+  "message": "AVL trees maintain logarithmic height by performing rotations when an insertion creates a balance factor imbalance (|BF| > 1).",
   "visualLesson": {
     "id": "avl-rotations",
-    "title": "AVL Tree Rotations",
+    "title": "AVL Tree Insertion",
+    "concept": "avl_tree",
     "initialScene": [
       {
         "type": "create_tree",
@@ -469,6 +508,8 @@ You MUST return this exact outer structure with "visualLesson". NEVER return a b
         "id": "t1",
         "title": "Identify Left-Heavy Imbalance",
         "explanation": "Node 30 has left-height 2 and right-height 0 (balance factor +2). Left-left insertion requires a right rotation around node 30 with pivot 20.",
+        "calculations": "BF(30) = 2 - 0 = +2",
+        "insight": "AVL invariant requires |BF| <= 1. Node 30 violates the invariant.",
         "operations": [
           { "type": "highlight", "target": "avl-tree-n30", "color": "danger" },
           { "type": "highlight", "target": "avl-tree-n20", "color": "warning" }
@@ -478,6 +519,8 @@ You MUST return this exact outer structure with "visualLesson". NEVER return a b
         "id": "t2",
         "title": "Execute Right Rotation",
         "explanation": "Rotate right around node 30: pivot node 20 becomes the new subtree root, node 10 remains left child, and node 30 becomes the right child.",
+        "calculations": "BF(20) = 0, BF(10) = 0, BF(30) = 0",
+        "insight": "Rotation restores balance in O(1) time without violating BST ordering.",
         "operations": [
           { "type": "delete", "target": "avl-tree" },
           {
@@ -496,6 +539,8 @@ You MUST return this exact outer structure with "visualLesson". NEVER return a b
         "id": "t3",
         "title": "Balance Restored",
         "explanation": "Subtree height is reduced to 2. Every node now has a balance factor of 0. Inorder traversal (10, 20, 30) is preserved.",
+        "calculations": "Tree Height = 2, Max BF = 0",
+        "insight": "All AVL tree invariants are strictly satisfied.",
         "operations": [
           { "type": "highlight", "target": "avl-tree-n10", "color": "success" },
           { "type": "highlight", "target": "avl-tree-n30", "color": "success" }
@@ -506,15 +551,14 @@ You MUST return this exact outer structure with "visualLesson". NEVER return a b
 }
 
 SCENE ARCHITECTURE — ONE CANVAS, ONE SCENE:
-- "initialScene" renders the STARTING state of the diagram (e.g. the unbalanced tree before rotation).
+- "initialScene" renders the STARTING state of the diagram (e.g. the starting list or unbalanced tree).
 - Each "transformation.operations" contains ONLY delta operations modifying the persistent scene.
-- The learner navigates via Next / Previous / Play — the SAME canvas transforms locally like a video.
+- The learner navigates via Next / Previous / Play — the SAME canvas transforms locally.
 - NO step cards, NO step diagrams, NO separate step regions.
 - Provide as many progressive transformations as conceptually required.
-- EVERY TRANSFORMATION MUST CHANGE THE SCENE: previousState != nextState. Never output an empty or duplicate transformation.
-- FINAL STATE MUST ACHIEVE THE TEACHING GOAL: initial and final states must differ!
-- MULTI-OPERATION TEACHING GRANULARITY: When the question specifies multiple operations (e.g. "Eliminate 20 and 30", "Insert 10, 20, 30"), generate a separate, distinct transformation for EACH operation. NEVER collapse multiple operations into one transformation. Each step's explanation must describe only that current step, never future operations.
-- NO GENERIC FALLBACK PLACEHOLDERS: Generate meaningful semantic visualizations based on the user's question. Do NOT generate generic placeholder components (e.g. "Component 1", "Component 2"). Do NOT fake success with meaningless placeholders.
+- EVERY TRANSFORMATION MUST CHANGE THE SCENE: previousState != nextState.
+- MULTI-OPERATION TEACHING GRANULARITY: When the question specifies multiple operations (e.g. "Delete 20 and then delete 30", "Insert 10, 20, 30"), generate a separate, distinct transformation for EACH operation. NEVER collapse multiple operations into one transformation. Each step's explanation must describe only that current step, never future operations.
+- NO GENERIC FALLBACK PLACEHOLDERS: Generate meaningful semantic visualizations based on the user's question.
 
 SCOPE MATCHING:
 - Answer the specific question asked: If asked for "Explain an AVL right rotation", focus strictly on the right rotation (LL case). Do NOT teach all 4 rotations unless explicitly requested.
@@ -560,3 +604,5 @@ SUPPORTED VISUAL ACTIONS (valid in both initialScene and operations):
 SemanticColor: "default" | "primary" | "secondary" | "accent" | "neutral" | "success" | "warning" | "danger" | "info".
 NEVER use raw hex codes or CSS colors.
 All layout, geometry, and coordinates are calculated locally by Cognora.`;
+
+export const NEMOTRON_COMPACT_SYSTEM_PROMPT = GLM_SYSTEM_PROMPT;

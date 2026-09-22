@@ -165,6 +165,71 @@ export function closeTruncatedJson(raw: string): string {
 }
 
 /**
+ * Tests whether a candidate parsed object represents a root teaching lesson/plan,
+ * and rejects inner leaf nodes, entity fragments, or individual visual actions.
+ */
+export function isRootTeachingCandidate(candidate: unknown): boolean {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return false;
+  }
+  const p = candidate as Record<string, unknown>;
+
+  // Reject inner visual action items (e.g. { type: "create_node", id: "n1", ... })
+  if (
+    typeof p.type === "string" &&
+    (p.type.startsWith("create_") ||
+      p.type === "highlight" ||
+      p.type === "delete" ||
+      p.type === "move" ||
+      p.type === "resize" ||
+      p.type === "annotate_pointer") &&
+    Boolean(p.id) &&
+    !p.visualLesson &&
+    !p.intent &&
+    !p.steps &&
+    !p.transformations
+  ) {
+    return false;
+  }
+
+  // Reject isolated entity nodes (e.g. { id: "node-30", value: 30 })
+  if (
+    Boolean(p.id) &&
+    (p.value !== undefined ||
+      p.left !== undefined ||
+      p.right !== undefined ||
+      p.children !== undefined ||
+      p.next !== undefined ||
+      p.prev !== undefined) &&
+    !p.visualLesson &&
+    !p.intent &&
+    !p.topic &&
+    !p.steps &&
+    !p.transformations
+  ) {
+    return false;
+  }
+
+  // A root teaching response MUST contain canonical intent, visualLesson, or multi-step teaching fields
+  return Boolean(
+    p.intent ||
+      p.visualLesson ||
+      p.visual_lesson ||
+      (p.topic &&
+        (p.initialScene ||
+          p.transformations ||
+          p.steps ||
+          p.visual_actions ||
+          p.scenes)) ||
+      (Array.isArray(p.steps) && p.steps.length > 0) ||
+      (Array.isArray(p.transformations) && p.transformations.length > 0) ||
+      (Array.isArray(p.visual_actions) && p.visual_actions.length > 0) ||
+      (typeof p.message === "string" &&
+        (p.visualLesson || p.steps || p.transformations || p.visual_actions)),
+  );
+}
+
+/**
  * Extracts a complete, balanced JSON object ({ ... }) from text.
  * Safely handles string escapes, quotes containing braces, and nested structures.
  */
@@ -223,20 +288,11 @@ export function extractBalancedJson(text: string): unknown | null {
               typeof parsed === "object" &&
               !Array.isArray(parsed)
             ) {
-              const p = parsed as Record<string, unknown>;
-              const isTeachingLessonCandidate = Boolean(
-                p.visualLesson ||
-                  p.visual_lesson ||
-                  p.steps ||
-                  p.visual_actions ||
-                  p.topic ||
-                  p.message,
-              );
-
-              if (isTeachingLessonCandidate) {
+              if (isRootTeachingCandidate(parsed)) {
                 return parsed;
               }
 
+              const p = parsed as Record<string, unknown>;
               const isInnerVisualAction =
                 typeof p.type === "string" &&
                 (p.type.startsWith("create_") ||
@@ -298,11 +354,16 @@ export function extractJsonFromText(rawText: string): unknown | null {
     return null;
   }
 
+  let firstParsedFallback: unknown | null = null;
+
   // 1. Direct JSON check
   try {
     const parsed = safeParseJson(cleaned);
     if (parsed && typeof parsed === "object") {
-      return parsed;
+      if (isRootTeachingCandidate(parsed)) {
+        return parsed;
+      }
+      if (!firstParsedFallback) firstParsedFallback = parsed;
     }
   } catch {
     // Continue
@@ -313,37 +374,41 @@ export function extractJsonFromText(rawText: string): unknown | null {
     const repaired = deterministicJsonRepair(cleaned);
     const parsed = safeParseJson(repaired);
     if (parsed && typeof parsed === "object") {
-      return parsed;
+      if (isRootTeachingCandidate(parsed)) {
+        return parsed;
+      }
+      if (!firstParsedFallback) firstParsedFallback = parsed;
     }
   } catch {
     // Continue
   }
 
-  // 3. Markdown code block extraction
-  const jsonMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  if (jsonMatch && jsonMatch[1]) {
-    const fenceContent = jsonMatch[1].trim();
-    try {
-      const parsed = safeParseJson(fenceContent);
-      if (parsed && typeof parsed === "object") {
-        return parsed;
-      }
-    } catch {
+  // 3. Markdown code block extraction (scan all fences, prefer root teaching candidate)
+  const codeFences = [...cleaned.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/gi)];
+  for (const match of codeFences) {
+    if (match && match[1]) {
+      const fenceContent = match[1].trim();
+      let fenceParsed: unknown = null;
       try {
-        const parsed = safeParseJson(deterministicJsonRepair(fenceContent));
-        if (parsed && typeof parsed === "object") {
-          return parsed;
-        }
+        fenceParsed = safeParseJson(fenceContent);
       } catch {
-        // Continue
+        try {
+          fenceParsed = safeParseJson(deterministicJsonRepair(fenceContent));
+        } catch {
+          // Continue
+        }
+      }
+      if (fenceParsed && typeof fenceParsed === "object") {
+        if (isRootTeachingCandidate(fenceParsed)) {
+          return fenceParsed;
+        }
+        if (!firstParsedFallback) firstParsedFallback = fenceParsed;
       }
     }
   }
 
   // 3b. Prose-preamble skip: model output reasoning text before the JSON object.
-  // Scan forward to find the first '{' that opens a teaching-lesson root object
-  // (has "topic", "visualLesson", "message", "steps", or "visual_actions").
-  // This handles cases where the model ignored the "no reasoning" instruction.
+  // Scan forward to find the first '{' that opens a root teaching plan.
   if (!cleaned.startsWith("{")) {
     const firstBrace = cleaned.indexOf("{");
     if (firstBrace > 0) {
@@ -351,17 +416,10 @@ export function extractJsonFromText(rawText: string): unknown | null {
       try {
         const parsed = safeParseJson(fromBrace);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          const p = parsed as Record<string, unknown>;
-          if (
-            p.topic ||
-            p.visualLesson ||
-            p.visual_lesson ||
-            p.message ||
-            p.visual_actions ||
-            p.steps
-          ) {
+          if (isRootTeachingCandidate(parsed)) {
             return parsed;
           }
+          if (!firstParsedFallback) firstParsedFallback = parsed;
         }
       } catch {
         // Try repair and truncation closure
@@ -369,17 +427,10 @@ export function extractJsonFromText(rawText: string): unknown | null {
           const repaired = deterministicJsonRepair(fromBrace);
           const parsed = safeParseJson(repaired);
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            const p = parsed as Record<string, unknown>;
-            if (
-              p.topic ||
-              p.visualLesson ||
-              p.visual_lesson ||
-              p.message ||
-              p.visual_actions ||
-              p.steps
-            ) {
+            if (isRootTeachingCandidate(parsed)) {
               return parsed;
             }
+            if (!firstParsedFallback) firstParsedFallback = parsed;
           }
         } catch {
           // Continue to truncation repair below
@@ -388,17 +439,10 @@ export function extractJsonFromText(rawText: string): unknown | null {
           const closed = closeTruncatedJson(fromBrace);
           const parsed = safeParseJson(deterministicJsonRepair(closed));
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            const p = parsed as Record<string, unknown>;
-            if (
-              p.topic ||
-              p.visualLesson ||
-              p.visual_lesson ||
-              p.message ||
-              p.visual_actions ||
-              p.steps
-            ) {
+            if (isRootTeachingCandidate(parsed)) {
               return parsed;
             }
+            if (!firstParsedFallback) firstParsedFallback = parsed;
           }
         } catch {
           // Continue
@@ -409,6 +453,7 @@ export function extractJsonFromText(rawText: string): unknown | null {
 
   // 4. Attempt truncated JSON closing repair for outer lesson object
   if (
+    cleaned.includes("intent") ||
     cleaned.includes("visualLesson") ||
     cleaned.includes("topic") ||
     cleaned.includes("initialScene") ||
@@ -419,17 +464,34 @@ export function extractJsonFromText(rawText: string): unknown | null {
       const closed = closeTruncatedJson(cleaned);
       const parsed = safeParseJson(deterministicJsonRepair(closed));
       if (parsed && typeof parsed === "object") {
-        return parsed;
+        if (isRootTeachingCandidate(parsed)) {
+          return parsed;
+        }
+        if (!firstParsedFallback) firstParsedFallback = parsed;
       }
     } catch {
       // Continue
     }
   }
 
-  // 5. Robust balanced brace extraction
+  // 5. Robust balanced brace extraction (safely filters out entity fragments)
   const balancedResult = extractBalancedJson(cleaned);
   if (balancedResult !== null) {
     return balancedResult;
+  }
+
+  // If firstParsedFallback is not an isolated entity fragment, return it as last resort
+  if (firstParsedFallback && typeof firstParsedFallback === "object") {
+    const p = firstParsedFallback as Record<string, unknown>;
+    const isIsolatedEntity =
+      Boolean(p.id) &&
+      (p.value !== undefined || p.left !== undefined || p.right !== undefined) &&
+      !p.visualLesson &&
+      !p.intent &&
+      !p.topic;
+    if (!isIsolatedEntity) {
+      return firstParsedFallback;
+    }
   }
 
   return null;

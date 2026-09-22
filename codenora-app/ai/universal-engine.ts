@@ -78,6 +78,23 @@ import { buildPlanningDiagnostics } from "./transformation-diagnostics";
 import { OrderedOperationEngine } from "./ordered-operation-engine";
 
 import type { VisualReasoningPlan } from "./visual-reasoning";
+import { normalizeUserIntent } from "./intelligence/user-intent-normalizer";
+import {
+  AlgorithmExecutorRegistry,
+  AlgorithmValidationError,
+} from "./executors/algorithm-executor";
+import { registerAllDsaExecutors } from "./executors/dsa-executors";
+import {
+  compileTeachingMoment,
+  cleanInternalIdToHumanLabel,
+} from "./teaching-moment-compiler";
+import {
+  assertTeachingPlanIntegrity,
+  verifyTeachingPlanIntegrity,
+} from "./backend/teaching-intent-gate";
+
+// Ensure all 20 DSA executors + GenericConceptualExecutor are registered
+registerAllDsaExecutors();
 
 export class UniversalConceptIntelligenceEngine {
   /**
@@ -136,6 +153,13 @@ export class UniversalConceptIntelligenceEngine {
     model: AuthoritativeSemanticModel;
     valid: boolean;
   } {
+    // 0. Normalize User Intent & Gate Integrity
+    const normalizedIntent = normalizeUserIntent(prompt);
+    if (rawProposal) {
+      assertTeachingPlanIntegrity(normalizedIntent, rawProposal);
+    }
+    const executor = AlgorithmExecutorRegistry.findExecutor(normalizedIntent);
+
     // 1. Understand the Question
     const understanding = understandQuestion(prompt);
 
@@ -305,7 +329,16 @@ export class UniversalConceptIntelligenceEngine {
       (e) => !containerIds.has(e.id),
     );
 
-    if (filteredEntities.length === 0) {
+    if (filteredEntities.length === 0 && executor && executor.id !== "dsa:generic") {
+      const execInit = executor.initialize(normalizedIntent);
+      for (const ent of execInit.entities.values()) {
+        filteredEntities.push({ ...ent });
+        candidateEntities.push({ ...ent });
+      }
+      for (const rel of execInit.relationships.values()) {
+        candidateRelationships.push({ ...rel });
+      }
+    } else if (filteredEntities.length === 0) {
       const baseElements =
         understanding.baselineElements ||
         understanding.metadata?.baselineElements ||
@@ -541,6 +574,44 @@ export class UniversalConceptIntelligenceEngine {
           ...(s.operations || []),
           ...(s.visual_actions || []),
         ];
+
+        // If a deterministic algorithm executor exists, run deterministic evolution
+        if (executor && executor.id !== "dsa:generic") {
+          const primaryOp = allOperations[0] || { type: s.type || "update" };
+          try {
+            const execResult = executor.execute(currentState, primaryOp, {
+              intent: normalizedIntent,
+              stepNumber: nextIndex,
+              aiNarrative: {
+                title: s.title,
+                explanation: s.explanation,
+                calculations: s.calculations,
+                insight: s.insight,
+              },
+            });
+            if (execResult && execResult.nextState) {
+              for (const [id, ent] of execResult.nextState.entities.entries()) {
+                nextEntities.set(id, { ...ent });
+              }
+              for (const [id, rel] of execResult.nextState.relationships.entries()) {
+                nextRels.set(id, { ...rel });
+              }
+              affectedEntities.push(...(execResult.affectedEntities || []));
+              if (execResult.calculations && !s.calculations) {
+                s.calculations = execResult.calculations;
+              }
+              if (execResult.insight && !s.insight) {
+                s.insight = execResult.insight;
+              }
+              if (execResult.codeContext && !s.codeContext) {
+                s.codeContext = execResult.codeContext;
+              }
+            }
+          } catch (execErr) {
+            console.warn("[COGNORA][EXECUTOR] Step execution notice:", execErr);
+          }
+        }
+
         for (const op of allOperations) {
           if (!op || typeof op !== "object") {
             continue;
@@ -1834,7 +1905,34 @@ export class UniversalConceptIntelligenceEngine {
       state0Rels.clear();
     }
 
-    if (rawSteps.length === 0 && filteredEntities.length > 0) {
+    if (
+      rawSteps.length === 0 &&
+      executor &&
+      executor.id !== "dsa:generic" &&
+      normalizedIntent.operations.length > 0
+    ) {
+      rawSteps = normalizedIntent.operations.map((opItem: any, opIdx) => {
+        let opType = "update";
+        let opVal: any = undefined;
+        let opLabel = "";
+        if (typeof opItem === "string") {
+          const opMatch = opItem.match(/^([a-zA-Z_]+)\((.*)\)$/);
+          opType = opMatch ? opMatch[1] : "update";
+          const opArg = opMatch ? opMatch[2] : "";
+          opVal = !isNaN(Number(opArg)) ? Number(opArg) : opArg;
+          opLabel = opItem;
+        } else if (opItem && typeof opItem === "object") {
+          opType = opItem.type || "update";
+          opVal = opItem.value ?? opItem.target;
+          opLabel = `${opType}(${opVal !== undefined ? opVal : ""})`;
+        }
+        return {
+          title: `Step ${opIdx + 1}: ${opLabel}`,
+          explanation: `Execute ${opType} operation${opVal !== undefined ? ` on ${opVal}` : ""}.`,
+          operations: [{ type: opType, value: opVal, target: opVal }],
+        };
+      });
+    } else if (rawSteps.length === 0 && filteredEntities.length > 0) {
       const ent0 = filteredEntities[0];
       const ent1 = filteredEntities[1] || filteredEntities[0];
       rawSteps = [
@@ -2050,7 +2148,7 @@ export class UniversalConceptIntelligenceEngine {
           matchingStep?.codeContext || (t as any).codeContext;
         return {
           id: t.id,
-          title: ExplanationEngine.scrubMetadata(t.title),
+          title: cleanInternalIdToHumanLabel(ExplanationEngine.scrubMetadata(t.title)),
           explanation: ExplanationEngine.scrubMetadata(t.explanation),
           visual_actions: matchingStep?.visual_actions,
           operations: matchingStep?.operations || [],

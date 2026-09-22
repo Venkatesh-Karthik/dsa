@@ -29,16 +29,28 @@ export default defineConfig(({ mode }) => {
   if (combinedEnv.NVIDIA_MODEL && !combinedEnv.NVIDIA_MODEL.includes("super-120b")) {
     process.env.NVIDIA_MODEL = combinedEnv.NVIDIA_MODEL;
   } else {
-    process.env.NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
+    process.env.NVIDIA_MODEL = "z-ai/glm-5-3";
   }
   if (combinedEnv.NVIDIA_BASE_URL && !process.env.NVIDIA_BASE_URL) {
     process.env.NVIDIA_BASE_URL = combinedEnv.NVIDIA_BASE_URL;
   }
+  if (combinedEnv.NVIDIA_REASONING_EFFORT && !process.env.NVIDIA_REASONING_EFFORT) {
+    process.env.NVIDIA_REASONING_EFFORT = combinedEnv.NVIDIA_REASONING_EFFORT;
+  }
+  if (combinedEnv.NVIDIA_STREAM && !process.env.NVIDIA_STREAM) {
+    process.env.NVIDIA_STREAM = combinedEnv.NVIDIA_STREAM;
+  }
+  if (combinedEnv.NVIDIA_TEMPERATURE && !process.env.NVIDIA_TEMPERATURE) {
+    process.env.NVIDIA_TEMPERATURE = combinedEnv.NVIDIA_TEMPERATURE;
+  }
+  if (combinedEnv.NVIDIA_CONTEXT_WINDOW && !process.env.NVIDIA_CONTEXT_WINDOW) {
+    process.env.NVIDIA_CONTEXT_WINDOW = combinedEnv.NVIDIA_CONTEXT_WINDOW;
+  }
+  if (combinedEnv.NVIDIA_MAX_TOKENS && !process.env.NVIDIA_MAX_TOKENS) {
+    process.env.NVIDIA_MAX_TOKENS = combinedEnv.NVIDIA_MAX_TOKENS;
+  }
   if (combinedEnv.COGNORA_PRIMARY_PROVIDER && !process.env.COGNORA_PRIMARY_PROVIDER) {
     process.env.COGNORA_PRIMARY_PROVIDER = combinedEnv.COGNORA_PRIMARY_PROVIDER;
-  }
-  if (combinedEnv.COGNORA_FALLBACK_PROVIDER && !process.env.COGNORA_FALLBACK_PROVIDER) {
-    process.env.COGNORA_FALLBACK_PROVIDER = combinedEnv.COGNORA_FALLBACK_PROVIDER;
   }
   if (combinedEnv.COGNORA_MAX_TOKENS && !process.env.COGNORA_MAX_TOKENS) {
     process.env.COGNORA_MAX_TOKENS = combinedEnv.COGNORA_MAX_TOKENS;
@@ -46,16 +58,8 @@ export default defineConfig(({ mode }) => {
   if (combinedEnv.COGNORA_MAX_OUTPUT_TOKENS && !process.env.COGNORA_MAX_OUTPUT_TOKENS) {
     process.env.COGNORA_MAX_OUTPUT_TOKENS = combinedEnv.COGNORA_MAX_OUTPUT_TOKENS;
   }
-  if (combinedEnv.FEATHERLESS_API_KEY && !process.env.FEATHERLESS_API_KEY) {
-    process.env.FEATHERLESS_API_KEY = combinedEnv.FEATHERLESS_API_KEY;
-  }
   if (combinedEnv.AI_PROVIDER && !process.env.AI_PROVIDER) {
     process.env.AI_PROVIDER = combinedEnv.AI_PROVIDER;
-  }
-  if (combinedEnv.FEATHERLESS_MODEL && !process.env.FEATHERLESS_MODEL) {
-    process.env.FEATHERLESS_MODEL = combinedEnv.FEATHERLESS_MODEL;
-  } else if (!process.env.FEATHERLESS_MODEL) {
-    process.env.FEATHERLESS_MODEL = "zai-org/GLM-5.3-Flash";
   }
   // https://vitejs.dev/config/
   return {

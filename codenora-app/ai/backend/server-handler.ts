@@ -18,7 +18,7 @@ import {
 
 import { FeatherlessTeachingProvider } from "./featherless-provider";
 import { OllamaTeachingProvider } from "./ollama-provider";
-import { NvidiaNemotronProvider } from "./nvidia-provider";
+import { NvidiaGLMProvider, NvidiaNemotronProvider } from "./nvidia-provider";
 import { ProviderRouter } from "./provider-router";
 import { ProviderError, ProviderSchemaError } from "./provider-errors";
 
@@ -71,7 +71,7 @@ export function ensureServerEnvLoaded(): void {
     !process.env.NVIDIA_MODEL ||
     process.env.NVIDIA_MODEL.includes("super-120b")
   ) {
-    process.env.NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
+    process.env.NVIDIA_MODEL = "z-ai/glm-5-3";
   }
 }
 
@@ -83,9 +83,9 @@ export function logStartupConfiguration(): void {
   const primaryProvider =
     process.env.COGNORA_PRIMARY_PROVIDER || process.env.AI_PROVIDER || "nvidia";
   const primaryModel =
-    process.env.NVIDIA_MODEL || "nvidia/nemotron-3-ultra-550b-a55b";
+    process.env.NVIDIA_MODEL || "z-ai/glm-5-3";
   const maxTokens =
-    process.env.NVIDIA_MAX_TOKENS || process.env.COGNORA_MAX_TOKENS || "32768";
+    process.env.NVIDIA_MAX_TOKENS || process.env.COGNORA_MAX_TOKENS || "4096";
   const nvidiaKeyStatus =
     process.env.NVIDIA_API_KEY && process.env.NVIDIA_API_KEY.trim().length > 0
       ? "Present (configured)"
@@ -95,6 +95,8 @@ export function logStartupConfiguration(): void {
     process.env.NVIDIA_API_KEY && process.env.NVIDIA_API_KEY.trim().length > 0,
   );
 
+  // eslint-disable-next-line no-console
+  console.info(`[COGNORA][AI][CONFIG]\nprovider=${primaryProvider}\nmodel=${primaryModel}`);
   // eslint-disable-next-line no-console
   console.info(`[COGNORA][CONFIG] primaryProvider=${primaryProvider}`);
   // eslint-disable-next-line no-console
@@ -109,7 +111,7 @@ export function logStartupConfiguration(): void {
  * Resolves the active teaching provider:
  * 1. Honors AI_PROVIDER env var.
  * 2. If OLLAMA_BASE_URL or OLLAMA_MODEL is configured, uses OllamaTeachingProvider.
- * 3. Otherwise defaults to MockTeachingProvider or NvidiaNemotronProvider.
+ * 3. Otherwise defaults to MockTeachingProvider or NvidiaGLMProvider.
  */
 export function resolveDefaultProvider(): TeachingProvider {
   ensureServerEnvLoaded();
@@ -119,7 +121,7 @@ export function resolveDefaultProvider(): TeachingProvider {
       : undefined;
 
   if (providerEnv === "nvidia") {
-    return new NvidiaNemotronProvider();
+    return new NvidiaGLMProvider();
   }
   if (providerEnv === "ollama") {
     return new OllamaTeachingProvider();
@@ -134,7 +136,7 @@ export function resolveDefaultProvider(): TeachingProvider {
     return new ProviderRouter();
   }
 
-  // Default provider: ProviderRouter (NVIDIA Nemotron Primary)
+  // Default provider: ProviderRouter (NVIDIA GLM-5.3 Primary)
   return new ProviderRouter();
 }
 

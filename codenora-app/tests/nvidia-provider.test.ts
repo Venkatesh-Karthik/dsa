@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 import {
+  NvidiaGLMProvider,
   NvidiaNemotronProvider,
   stripReasoningTags,
   extractJsonFromText,
   extractBalancedJson,
   resolveNvidiaMaxTokens,
+  normalizeWireModel,
   NVIDIA_DEFAULT_MODEL,
+  NVIDIA_DEFAULT_WIRE_MODEL,
   NVIDIA_DEFAULT_BASE_URL,
   NVIDIA_DEFAULT_MAX_TOKENS,
 } from "../ai/backend/nvidia-provider";
@@ -80,15 +83,17 @@ const VALID_TEACHING_JSON: TeachingResponse = {
   ],
 };
 
-describe("NvidiaNemotronProvider", () => {
+describe("NvidiaGLMProvider", () => {
   const originalKey = process.env.NVIDIA_API_KEY;
   const originalModel = process.env.NVIDIA_MODEL;
   const originalTokens = process.env.COGNORA_MAX_TOKENS;
+  const originalNvidiaTokens = process.env.NVIDIA_MAX_TOKENS;
 
   beforeEach(() => {
     delete process.env.NVIDIA_API_KEY;
     delete process.env.NVIDIA_MODEL;
     delete process.env.COGNORA_MAX_TOKENS;
+    delete process.env.NVIDIA_MAX_TOKENS;
   });
 
   afterEach(() => {
@@ -107,26 +112,33 @@ describe("NvidiaNemotronProvider", () => {
     } else {
       delete process.env.COGNORA_MAX_TOKENS;
     }
+    if (originalNvidiaTokens) {
+      process.env.NVIDIA_MAX_TOKENS = originalNvidiaTokens;
+    } else {
+      delete process.env.NVIDIA_MAX_TOKENS;
+    }
     vi.restoreAllMocks();
   });
 
   describe("Configuration & Defaults", () => {
     it("reports id and name correctly", () => {
-      const provider = new NvidiaNemotronProvider();
+      const provider = new NvidiaGLMProvider();
       expect(provider.id).toBe("nvidia");
-      expect(provider.name).toBe("NVIDIA Nemotron");
+      expect(provider.name).toBe("NVIDIA GLM-5.3");
     });
 
-    it("defaults to Nemotron 3 Ultra model and base URL", () => {
-      const provider = new NvidiaNemotronProvider();
+    it("defaults to GLM-5.3 model and base URL", () => {
+      const provider = new NvidiaGLMProvider();
       expect(provider.getModel()).toBe(NVIDIA_DEFAULT_MODEL);
       expect(provider.getBaseUrl()).toBe(NVIDIA_DEFAULT_BASE_URL);
-      expect(NVIDIA_DEFAULT_MODEL).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+      expect(NVIDIA_DEFAULT_MODEL).toBe("z-ai/glm-5-3");
+      expect(NVIDIA_DEFAULT_WIRE_MODEL).toBe("z-ai/glm-5.3");
+      expect(normalizeWireModel("z-ai/glm-5-3")).toBe("z-ai/glm-5.3");
     });
 
     it("defaults to NVIDIA_DEFAULT_MAX_TOKENS max tokens", () => {
       expect(resolveNvidiaMaxTokens()).toBe(NVIDIA_DEFAULT_MAX_TOKENS);
-      const provider = new NvidiaNemotronProvider();
+      const provider = new NvidiaGLMProvider();
       expect(provider.getMaxTokens()).toBe(NVIDIA_DEFAULT_MAX_TOKENS);
     });
 
@@ -255,9 +267,10 @@ describe("NvidiaNemotronProvider", () => {
       expect(init.headers["Content-Type"]).toBe("application/json");
 
       const body = JSON.parse(init.body);
-      expect(body.model).toBe(NVIDIA_DEFAULT_MODEL);
+      expect(body.model).toBe(NVIDIA_DEFAULT_WIRE_MODEL);
+      expect(provider.getModel()).toBe(NVIDIA_DEFAULT_MODEL);
       expect(body.max_tokens).toBe(NVIDIA_DEFAULT_MAX_TOKENS);
-      expect(NVIDIA_DEFAULT_MAX_TOKENS).toBe(32768);
+      expect(NVIDIA_DEFAULT_MAX_TOKENS).toBe(4096);
       expect(body.temperature).toBe(0);
       expect(body.stream).toBe(true);
       expect(body.reasoning_effort).toBe("high");
@@ -393,6 +406,7 @@ describe("NvidiaNemotronProvider", () => {
               message: {
                 content: JSON.stringify({
                   ...VALID_TEACHING_JSON,
+                  topic: "AVL Tree",
                   explanation_steps: excessSteps,
                 }),
               },
@@ -422,20 +436,23 @@ describe("NvidiaNemotronProvider", () => {
           choices: [
             {
               message: {
-                content: JSON.stringify(VALID_TEACHING_JSON),
+                content: JSON.stringify({
+                  ...VALID_TEACHING_JSON,
+                  topic: "AVL Tree",
+                }),
               },
             },
           ],
         }),
       });
 
-      const provider = new NvidiaNemotronProvider({
+      const provider = new NvidiaGLMProvider({
         apiKey: "test-key-secret",
         model: "nvidia/nemotron-3-super-120b-a12b", // Attempted legacy super model
         fetchFn: mockFetch as unknown as typeof fetch,
       });
 
-      expect(provider.getModel()).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+      expect(provider.getModel()).toBe("z-ai/glm-5-3");
 
       await provider.generateTeachingLesson({
         prompt: "AVL Insert 30",
@@ -445,7 +462,7 @@ describe("NvidiaNemotronProvider", () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
       const callArgs = mockFetch.mock.calls[0];
       const requestBody = JSON.parse(callArgs[1].body);
-      expect(requestBody.model).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+      expect(requestBody.model).toBe("z-ai/glm-5.3");
     });
 
     // Test A: NVIDIA valid non-streaming response

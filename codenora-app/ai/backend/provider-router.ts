@@ -2,12 +2,12 @@
  * Cognora AI Provider Router
  *
  * Implements single-dispatch provider routing.
- * Dispatches teaching requests to the PRIMARY provider (NVIDIA Nemotron).
+ * Dispatches teaching requests to the PRIMARY provider (NVIDIA GLM-5.3).
  * No OpenRouter.
  */
 
 import { isRecoverableProviderError } from "./ai-provider";
-import { NvidiaNemotronProvider } from "./nvidia-provider";
+import { NvidiaGLMProvider } from "./nvidia-provider";
 import { MockTeachingProvider } from "./mock-provider";
 
 import type { AIProvider } from "./ai-provider";
@@ -112,6 +112,6 @@ function resolvePrimaryProvider(): AIProvider | TeachingProvider {
     return new MockTeachingProvider();
   }
 
-  // Default primary: NVIDIA Nemotron
-  return new NvidiaNemotronProvider();
+  // Default primary: NVIDIA GLM-5.3
+  return new NvidiaGLMProvider();
 }
