@@ -1481,8 +1481,8 @@ export class OrderedOperationEngine {
       ? "queue-main"
       : "ll-main";
 
-    // Baseline step
-    if (elements.length > 0) {
+    // Baseline step (only when no subsequent operation steps are present)
+    if (elements.length > 0 && operations.length === 0) {
       steps.push({
         title: `Initial ${concept}`,
         explanation: `Baseline state of the ${concept} with initial elements: [${elements.join(

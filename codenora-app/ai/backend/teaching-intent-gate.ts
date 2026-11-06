@@ -248,7 +248,10 @@ export function verifyTeachingPlanIntegrity(
   if (intent.operation === "delete") {
     // Collect all transformation titles and operations
     const transformations =
-      response.visualLesson?.transformations || response.steps || [];
+      response.visualLesson?.transformations ||
+      response.transformations ||
+      response.steps ||
+      [];
     const allStepText = transformations
       .map(
         (t: any) =>
@@ -277,7 +280,10 @@ export function verifyTeachingPlanIntegrity(
   // 4. Step Granularity Verification (No Macro-Collapse into 1 step for step-by-step requests)
   if (intent.mode === "step_by_step") {
     const transformations =
-      response.visualLesson?.transformations || response.steps || [];
+      response.visualLesson?.transformations ||
+      response.transformations ||
+      response.steps ||
+      [];
     if (transformations.length <= 1 && intent.operations.length > 1) {
       return {
         valid: false,

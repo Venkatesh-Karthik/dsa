@@ -824,7 +824,7 @@ export function extractOrderedOperations(prompt: string): ParsedOperation[] {
   // Check for general list of numbers following a colon or key label in tree/list/heap/array contexts
   if (operations.length === 0) {
     const listMatch = prompt.match(
-      /(?:keys?|values?|elements?|nodes?|numbers?|sequence)?[:\s]+((?:\d+[\s,]+){2,}\d+)/i,
+      /(?:(?:keys?|values?|elements?|nodes?|numbers?|sequence)\s*[:\s]+|[:=]\s+)((?:\d+[\s,]+){2,}\d+)/i,
     );
     if (listMatch && listMatch[1]) {
       const numbers = listMatch[1].match(/\b\d+\b/g);

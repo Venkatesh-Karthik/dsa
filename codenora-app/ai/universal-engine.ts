@@ -329,7 +329,12 @@ export class UniversalConceptIntelligenceEngine {
       (e) => !containerIds.has(e.id),
     );
 
-    if (filteredEntities.length === 0 && executor && executor.id !== "dsa:generic") {
+    if (
+      filteredEntities.length === 0 &&
+      executor &&
+      executor.id !== "dsa:generic" &&
+      executor.id !== "conceptual:generic"
+    ) {
       const execInit = executor.initialize(normalizedIntent);
       for (const ent of execInit.entities.values()) {
         filteredEntities.push({ ...ent });
@@ -338,7 +343,8 @@ export class UniversalConceptIntelligenceEngine {
       for (const rel of execInit.relationships.values()) {
         candidateRelationships.push({ ...rel });
       }
-    } else if (filteredEntities.length === 0) {
+    }
+    if (filteredEntities.length === 0) {
       const baseElements =
         understanding.baselineElements ||
         understanding.metadata?.baselineElements ||
@@ -538,81 +544,14 @@ export class UniversalConceptIntelligenceEngine {
       return `${entFp}#${relFp}`;
     };
 
-    // Non-destructive step-to-state derivation engine
-    const deriveStatesFromSteps = (
-      stepsToExecute: any[],
-    ): {
-      states: SemanticState[];
-      rawTransformations: AuthoritativeTransformation[];
-    } => {
-      const derivedStates: SemanticState[] = [initialSemanticState];
-      const derivedTransformations: AuthoritativeTransformation[] = [];
-      let currentState = initialSemanticState;
-
-      for (let i = 0; i < stepsToExecute.length; i++) {
-        const s = stepsToExecute[i];
-        const nextIndex = i + 1;
-
-        // Mutate state for step
-        const nextEntities = new Map<string, Entity>();
-        for (const [id, e] of currentState.entities.entries()) {
-          nextEntities.set(id, { ...e, properties: { ...e.properties } });
-        }
-        const nextRels = new Map<string, Relationship>();
-        for (const [id, r] of currentState.relationships.entries()) {
-          nextRels.set(id, {
-            ...r,
-            properties: r.properties ? { ...r.properties } : undefined,
-          });
-        }
-
-        // Mark affected entities from operations and visual actions
-        const affectedEntities: string[] = [];
-
-        // Combine operations and visual actions into a unified operational stream
-        const allOperations = [
-          ...(s.operations || []),
-          ...(s.visual_actions || []),
-        ];
-
-        // If a deterministic algorithm executor exists, run deterministic evolution
-        if (executor && executor.id !== "dsa:generic") {
-          const primaryOp = allOperations[0] || { type: s.type || "update" };
-          try {
-            const execResult = executor.execute(currentState, primaryOp, {
-              intent: normalizedIntent,
-              stepNumber: nextIndex,
-              aiNarrative: {
-                title: s.title,
-                explanation: s.explanation,
-                calculations: s.calculations,
-                insight: s.insight,
-              },
-            });
-            if (execResult && execResult.nextState) {
-              for (const [id, ent] of execResult.nextState.entities.entries()) {
-                nextEntities.set(id, { ...ent });
-              }
-              for (const [id, rel] of execResult.nextState.relationships.entries()) {
-                nextRels.set(id, { ...rel });
-              }
-              affectedEntities.push(...(execResult.affectedEntities || []));
-              if (execResult.calculations && !s.calculations) {
-                s.calculations = execResult.calculations;
-              }
-              if (execResult.insight && !s.insight) {
-                s.insight = execResult.insight;
-              }
-              if (execResult.codeContext && !s.codeContext) {
-                s.codeContext = execResult.codeContext;
-              }
-            }
-          } catch (execErr) {
-            console.warn("[COGNORA][EXECUTOR] Step execution notice:", execErr);
-          }
-        }
-
-        for (const op of allOperations) {
+    // Non-destructive operation applicator to mutate entity and relationship maps
+    const applyOperationsToMaps = (
+      ops: any[],
+      nextEntities: Map<string, Entity>,
+      nextRels: Map<string, Relationship>,
+      affectedEntities: string[],
+    ) => {
+      for (const op of ops) {
           if (!op || typeof op !== "object") {
             continue;
           }
@@ -1693,6 +1632,88 @@ export class UniversalConceptIntelligenceEngine {
             }
           }
         }
+    };
+
+    // Non-destructive step-to-state derivation engine
+    const deriveStatesFromSteps = (
+      stepsToExecute: any[],
+    ): {
+      states: SemanticState[];
+      rawTransformations: AuthoritativeTransformation[];
+    } => {
+      const derivedStates: SemanticState[] = [initialSemanticState];
+      const derivedTransformations: AuthoritativeTransformation[] = [];
+      let currentState = initialSemanticState;
+
+      for (let i = 0; i < stepsToExecute.length; i++) {
+        const s = stepsToExecute[i];
+        const nextIndex = i + 1;
+
+        // Mutate state for step
+        const nextEntities = new Map<string, Entity>();
+        for (const [id, e] of currentState.entities.entries()) {
+          nextEntities.set(id, { ...e, properties: { ...e.properties } });
+        }
+        const nextRels = new Map<string, Relationship>();
+        for (const [id, r] of currentState.relationships.entries()) {
+          nextRels.set(id, {
+            ...r,
+            properties: r.properties ? { ...r.properties } : undefined,
+          });
+        }
+
+        // Mark affected entities from operations and visual actions
+        const affectedEntities: string[] = [];
+
+        // Combine operations and visual actions into a unified operational stream
+        const allOperations = [
+          ...(s.operations || []),
+          ...(s.visual_actions || []),
+        ];
+
+        // If a deterministic algorithm executor exists, run deterministic evolution
+        if (executor && executor.id !== "dsa:generic") {
+          const primaryOp = allOperations[0] || { type: s.type || "update" };
+          try {
+            const execResult = executor.execute(currentState, primaryOp, {
+              intent: normalizedIntent,
+              stepNumber: nextIndex,
+              aiNarrative: {
+                title: s.title,
+                explanation: s.explanation,
+                calculations: s.calculations,
+                insight: s.insight,
+              },
+            });
+            if (execResult && execResult.nextState) {
+              for (const [id, ent] of execResult.nextState.entities.entries()) {
+                nextEntities.set(id, { ...ent });
+              }
+              for (const [id, rel] of execResult.nextState.relationships.entries()) {
+                nextRels.set(id, { ...rel });
+              }
+              affectedEntities.push(...(execResult.affectedEntities || []));
+              if (execResult.calculations && !s.calculations) {
+                s.calculations = execResult.calculations;
+              }
+              if (execResult.insight && !s.insight) {
+                s.insight = execResult.insight;
+              }
+              if (execResult.codeContext && !s.codeContext) {
+                s.codeContext = execResult.codeContext;
+              }
+            }
+          } catch (execErr) {
+            console.warn("[COGNORA][EXECUTOR] Step execution notice:", execErr);
+          }
+        }
+
+        applyOperationsToMaps(
+          allOperations,
+          nextEntities,
+          nextRels,
+          affectedEntities,
+        );
 
         let stepRootId: string | undefined;
         for (const ent of nextEntities.values()) {
@@ -1898,11 +1919,37 @@ export class UniversalConceptIntelligenceEngine {
     // seed initialSemanticState. We wipe the state-0 maps so deriveStatesFromSteps starts
     // from a genuinely empty world and rebuilds it step-by-step from the synthesized plan.
     if (wasSynthesized && (rawSteps[0] as any)?.isBaseline) {
+      const baselineStep = rawSteps[0];
       console.log(
-        `[COGNORA][BASELINE_ISOLATION] Synthesized plan has isBaseline Step 0. Clearing state0Entities/state0Rels to prevent premature information leakage.`,
+        `[COGNORA][BASELINE_ISOLATION] Synthesized plan has isBaseline Step 0. Clearing state0Entities/state0Rels and seeding baseline world directly from Step 0 operations.`,
       );
       state0Entities.clear();
       state0Rels.clear();
+
+      const baselineOps = [
+        ...(baselineStep.operations || []),
+        ...(baselineStep.visual_actions || []),
+      ];
+      if (baselineOps.length > 0) {
+        applyOperationsToMaps(baselineOps, state0Entities, state0Rels, []);
+      }
+
+      if (baselineStep.title) {
+        (initialSemanticState as any).name = baselineStep.title;
+      }
+      if (baselineStep.explanation) {
+        (initialSemanticState as any).description = baselineStep.explanation;
+      }
+
+      for (const ent of state0Entities.values()) {
+        if (ent.semanticRole === "root") {
+          initialSemanticState.properties.rootEntityId = ent.id;
+          break;
+        }
+      }
+
+      // Consume the baseline step so remaining progressive steps form true transformations t-1, t-2, ...
+      rawSteps = rawSteps.slice(1);
     }
 
     if (
