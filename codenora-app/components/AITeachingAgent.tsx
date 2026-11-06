@@ -120,8 +120,14 @@ import {
   estimateGlimpseDimensions,
 } from "./glimpse-extractor";
 import { IconAlert, IconInspect, IconChevronRight } from "./SmartZeroIcons";
-import { SmartZeroErrorBoundary, CognoraErrorBoundary } from "./SmartZeroErrorBoundary";
-import { SmartZeroCommandPreview, CognoraCommandPreview } from "./SmartZeroCommandPreview";
+import {
+  SmartZeroErrorBoundary,
+  CognoraErrorBoundary,
+} from "./SmartZeroErrorBoundary";
+import {
+  SmartZeroCommandPreview,
+  CognoraCommandPreview,
+} from "./SmartZeroCommandPreview";
 import { SemanticTeachingCallout } from "./SemanticTeachingCallout";
 import {
   computeIntelligentOverlayPosition,
@@ -132,8 +138,14 @@ import {
   CognoraConversation,
   type TeachingRequestState,
 } from "./SmartZeroConversation";
-import { SmartZeroZoomControls, CognoraZoomControls } from "./SmartZeroZoomControls";
-import { SmartZeroToolsPalette, CognoraToolsPalette } from "./SmartZeroToolsPalette";
+import {
+  SmartZeroZoomControls,
+  CognoraZoomControls,
+} from "./SmartZeroZoomControls";
+import {
+  SmartZeroToolsPalette,
+  CognoraToolsPalette,
+} from "./SmartZeroToolsPalette";
 import {
   SmartZeroContextualPanel,
   CognoraContextualPanel,
@@ -153,12 +165,22 @@ import {
   CognoraDrawingToolbar,
   type DrawingToolType,
 } from "./SmartZeroDrawingToolbar";
+import {
+  SmartZeroCustomizerPanel,
+  CognoraCustomizerPanel,
+} from "./SmartZeroCustomizerPanel";
 import { SmartZeroHeader, CognoraHeader } from "./SmartZeroHeader";
 import {
   SmartZeroVoiceOrb,
   CognoraVoiceOrb,
   type VoiceOrbState,
 } from "./SmartZeroVoiceOrb";
+
+import {
+  CodeArtifactService,
+  type CodeArtifact,
+  type SupportedLanguage,
+} from "../ai/code-generation/code-artifact-service";
 
 import "./AITeachingAgent.scss";
 
@@ -232,6 +254,9 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
   const [isContextualPanelOpen, setIsContextualPanelOpen] = useState(false);
   const [contextualTab, setContextualTab] = useState<PanelTabType>("analyze");
   const [isToolsPaletteOpen, setIsToolsPaletteOpen] = useState(false);
+  const [isCanvasStudioOpen, setIsCanvasStudioOpen] = useState(false);
+  const [selectedCodeLanguage, setSelectedCodeLanguage] =
+    useState<SupportedLanguage>("python");
 
   // Zoom & Viewport state (fraction: 1 = 100%)
   const [zoomValue, setZoomValue] = useState(1);
@@ -912,6 +937,9 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       (window as any).__cognoraWorldModel = worldModelRef.current;
       (window as any).__cognoraAuthoritativeWorld = () =>
         worldModelRef.current.getAuthoritativeWorld();
+      // Clear any cached code artifacts to guarantee strict lesson isolation
+      CodeArtifactService.clearCache();
+
       worldModelRef.current.setLesson(
         processed.visualLesson || lesson,
         timeline,
@@ -3175,8 +3203,66 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     };
   })();
 
+  // Canonical Code Artifact for Contextual Inspector (live step-aware code generation)
+  const activeCodeArtifact: CodeArtifact | null = (() => {
+    if (!transformationLesson) {
+      return null;
+    }
+    const lesson = transformationLesson.lesson;
+    const trans = lesson.transformations || [];
+    const activeStepIdx = Math.max(
+      0,
+      Math.min(
+        transformationLesson.currentTransformationIndex,
+        Math.max(0, trans.length - 1),
+      ),
+    );
+
+    // Derive concept & operation
+    const concept =
+      authoritativeModel?.concept ||
+      lesson.concept ||
+      lesson.title ||
+      "Algorithm";
+    const operation =
+      trans[activeStepIdx]?.title ||
+      trans[activeStepIdx]?.operations?.[0]?.type ||
+      "Execution Step";
+
+    // Extract user inputs if available
+    const entities = authoritativeModel?.world?.entities;
+    const inputValues = entities
+      ? Array.from(entities.values())
+          .map((e) => (e as any).value ?? (e as any).label)
+          .filter((v) => v !== undefined)
+      : undefined;
+
+    return CodeArtifactService.getOrGenerateArtifact({
+      lessonId: lesson.id || "current-lesson",
+      concept,
+      operation,
+      language: selectedCodeLanguage,
+      rawPrompt: currentTopic || lesson.title,
+      inputValues,
+      stepsCount: trans.length,
+      stepTitles: trans.map((t) => t.title),
+      stepExplanations: trans.map((t) => t.explanation),
+      activeStepIndex: activeStepIdx,
+    });
+  })();
+
   // Code context for current transformation
   const currentCodeContext: CodeContext | undefined = (() => {
+    if (activeCodeArtifact) {
+      const activeStep =
+        activeCodeArtifact.stepContexts[activeCodeArtifact.activeStepIndex];
+      return {
+        language: activeCodeArtifact.language,
+        code: activeCodeArtifact.fullSource,
+        highlightLines: activeStep?.highlightLines || [],
+        explanation: activeStep?.explanation,
+      };
+    }
     if (transformationLesson) {
       const trans = transformationLesson.lesson.transformations || [];
       const safeIdx = Math.min(
@@ -3279,6 +3365,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         sceneElements: elements,
         appState,
         isInspectorOpen: isContextualPanelOpen,
+        isStudioOpen: isCanvasStudioOpen,
         manualOffset: manualOverlayOffset,
         previousPosition: previousOverlayPositionRef.current,
       });
@@ -3370,8 +3457,23 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
           onSelectTool={handleSelectTool}
           onOpenMoreTools={() => setIsToolsPaletteOpen(true)}
           excalidrawAPI={excalidrawAPI}
+          isCustomizerOpen={isCanvasStudioOpen}
+          onToggleCustomizer={() => setIsCanvasStudioOpen((prev) => !prev)}
+          onCloseCustomizer={() => setIsCanvasStudioOpen(false)}
         />
       </CognoraErrorBoundary>
+
+      {/* Canvas Studio (Customizer Panel) - Mounted at Stage Root (Layer 5.5) */}
+      {isCanvasStudioOpen && (
+        <CognoraErrorBoundary componentName="CognoraCustomizerPanel">
+          <CognoraCustomizerPanel
+            excalidrawAPI={excalidrawAPI}
+            activeTool={activeCanvasTool}
+            onSelectTool={handleSelectTool}
+            onClose={() => setIsCanvasStudioOpen(false)}
+          />
+        </CognoraErrorBoundary>
+      )}
 
       {/* 4. Zoom Controls (Bottom Left) */}
       <CognoraErrorBoundary componentName="CognoraZoomControls">
@@ -3684,6 +3786,9 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
             analyzeData={analyzeData}
             explainData={explainData}
             codeContext={currentCodeContext}
+            codeArtifact={activeCodeArtifact}
+            selectedLanguage={selectedCodeLanguage}
+            onSelectLanguage={(lang) => setSelectedCodeLanguage(lang)}
             practiceData={practiceData}
             capabilities={panelCapabilities}
             overlayControls={

@@ -251,7 +251,14 @@ describe("Cognora Intelligent Overlay Placement Engine", () => {
 
   it("avoids bottom floating playback controller bar", () => {
     // Target element situated near the bottom center (600, 680)
-    const targetNode = createMockElement("n-bottom", "rectangle", 600, 680, 80, 50);
+    const targetNode = createMockElement(
+      "n-bottom",
+      "rectangle",
+      600,
+      680,
+      80,
+      50,
+    );
     const sceneElements = [targetNode];
 
     const placement = computeIntelligentOverlayPosition({
@@ -279,5 +286,55 @@ describe("Cognora Intelligent Overlay Placement Engine", () => {
       overlayBottom > playbackBarTop;
 
     expect(overlapsPlaybackBar).toBe(false);
+  });
+
+  it("strictly avoids collision with Canvas Studio panel when isStudioOpen is true", () => {
+    // Target element located in the upper-left near Canvas Studio (x: 150, y: 150)
+    const targetNode = createMockElement(
+      "n-left",
+      "rectangle",
+      150,
+      150,
+      80,
+      50,
+    );
+    const sceneElements = [targetNode];
+
+    const placement = computeIntelligentOverlayPosition({
+      containerRect,
+      cardDimensions: { width: 280, height: 100 },
+      targetElementId: "n-left",
+      sceneElements,
+      appState: mockAppState,
+      isInspectorOpen: false,
+      isStudioOpen: true,
+    });
+
+    expect(placement).not.toBeNull();
+
+    // Canvas Studio occupies approx x: 80 to 410, y: 90 to 690
+    // When isStudioOpen is true, overlay must be placed safely beyond minSafeX (>= 420) or without colliding
+    const studioBox = {
+      left: 80,
+      top: 90,
+      right: 410,
+      bottom: 690,
+    };
+
+    const overlayRect = {
+      left: placement.x,
+      top: placement.y,
+      right: placement.x + 280,
+      bottom: placement.y + 100,
+    };
+
+    const overlapsStudio =
+      overlayRect.left < studioBox.right &&
+      overlayRect.right > studioBox.left &&
+      overlayRect.top < studioBox.bottom &&
+      overlayRect.bottom > studioBox.top;
+
+    expect(overlapsStudio).toBe(false);
+    expect(placement.x).toBeGreaterThanOrEqual(420);
   });
 });

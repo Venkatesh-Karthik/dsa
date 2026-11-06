@@ -30,6 +30,7 @@ export interface ProtectedSceneElement {
 export interface UIObstacles {
   navbar: ScreenRect;
   inspector?: ScreenRect | null;
+  studio?: ScreenRect | null;
   composer?: ScreenRect | null;
   playbackBar?: ScreenRect | null;
   toolbar?: ScreenRect | null;
@@ -59,6 +60,7 @@ export interface OverlayPlacementInput {
     offsetTop?: number;
   };
   isInspectorOpen?: boolean;
+  isStudioOpen?: boolean;
   manualOffset?: { x: number; y: number } | null;
   previousPosition?: { x: number; y: number } | null;
 }
@@ -112,6 +114,7 @@ export function getUIObstacles(
   containerWidth: number,
   containerHeight: number,
   isInspectorOpen: boolean,
+  isStudioOpen: boolean = false,
 ): UIObstacles {
   const activeAreaW = isInspectorOpen ? containerWidth - 410 : containerWidth;
   const centerX = activeAreaW / 2;
@@ -122,6 +125,10 @@ export function getUIObstacles(
     // Right Inspector Panel (384px + margins)
     inspector: isInspectorOpen
       ? makeScreenRect(containerWidth - 410, 76, 410, containerHeight - 90)
+      : null,
+    // Canvas Studio (when open, left: 84, top: 96, width: 320, height bounded)
+    studio: isStudioOpen
+      ? makeScreenRect(80, 90, 330, Math.min(600, containerHeight - 200))
       : null,
     // Bottom Composer & Playback Region
     composer: makeScreenRect(
@@ -228,6 +235,7 @@ export function computeIntelligentOverlayPosition(
     sceneElements,
     appState,
     isInspectorOpen = false,
+    isStudioOpen = false,
     manualOffset,
   } = input;
 
@@ -239,14 +247,19 @@ export function computeIntelligentOverlayPosition(
   );
   const cardH = Math.max(cardDimensions.height || 96, 96);
 
-  // 1. Determine usable screen margins
-  const minSafeX = 24;
+  // 1. Determine usable screen margins (accommodate Canvas Studio when open)
+  const minSafeX = isStudioOpen ? 420 : 24;
   const maxSafeX = isInspectorOpen ? containerW - 420 : containerW - 24;
   const minSafeY = 88; // Below navbar
   const maxSafeY = containerH - 24;
 
   // 2. Identify UI obstacles
-  const uiObstacles = getUIObstacles(containerW, containerH, isInspectorOpen);
+  const uiObstacles = getUIObstacles(
+    containerW,
+    containerH,
+    isInspectorOpen,
+    isStudioOpen,
+  );
 
   // 3. Extract and map primary visual elements
   const protectedElements = extractProtectedSceneElements(
@@ -473,9 +486,9 @@ export function computeIntelligentOverlayPosition(
       placement: "floating",
       preferenceBonus: 0,
     },
-    // Middle-Left Free Space (right of toolbar)
+    // Middle-Left Free Space (right of toolbar / studio)
     {
-      x: minSafeX + 84,
+      x: minSafeX + (isStudioOpen ? 16 : 84),
       y: Math.max(minSafeY + 20, containerH / 2 - cardH / 2),
       placement: "floating",
       preferenceBonus: 0,
@@ -489,14 +502,14 @@ export function computeIntelligentOverlayPosition(
     },
     // Top-Left Free Space
     {
-      x: minSafeX + 84,
+      x: minSafeX + (isStudioOpen ? 16 : 84),
       y: minSafeY + 16,
       placement: "floating",
       preferenceBonus: 0,
     },
     // Bottom-Left (above zoom controls)
     {
-      x: minSafeX + 84,
+      x: minSafeX + (isStudioOpen ? 16 : 84),
       y: containerH - cardH - 180,
       placement: "floating",
       preferenceBonus: 0,
@@ -538,6 +551,9 @@ export function computeIntelligentOverlayPosition(
     const inspOverlap = uiObstacles.inspector
       ? getRectOverlapArea(candRect, uiObstacles.inspector)
       : 0;
+    const studioOverlap = uiObstacles.studio
+      ? getRectOverlapArea(candRect, uiObstacles.studio)
+      : 0;
     const compOverlap = uiObstacles.composer
       ? getRectOverlapArea(candRect, uiObstacles.composer)
       : 0;
@@ -556,6 +572,7 @@ export function computeIntelligentOverlayPosition(
     const totalUIOverlap =
       navOverlap +
       inspOverlap +
+      studioOverlap +
       compOverlap +
       playbackOverlap +
       toolOverlap +

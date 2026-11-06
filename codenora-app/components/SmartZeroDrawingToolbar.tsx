@@ -37,17 +37,43 @@ export interface SmartZeroDrawingToolbarProps {
   onSelectTool: (tool: DrawingToolType) => void;
   onOpenMoreTools?: () => void;
   excalidrawAPI?: ExcalidrawImperativeAPI | null;
+  isCustomizerOpen?: boolean;
+  onToggleCustomizer?: () => void;
+  onCloseCustomizer?: () => void;
 }
 
 export type CognoraDrawingToolbarProps = SmartZeroDrawingToolbarProps;
 
-export const SmartZeroDrawingToolbar: React.FC<SmartZeroDrawingToolbarProps> = ({
+export const SmartZeroDrawingToolbar: React.FC<
+  SmartZeroDrawingToolbarProps
+> = ({
   activeTool,
   onSelectTool,
   onOpenMoreTools,
   excalidrawAPI,
+  isCustomizerOpen: controlledIsOpen,
+  onToggleCustomizer,
+  onCloseCustomizer,
 }) => {
-  const [isCustomizerOpen, setIsCustomizerOpen] = useState(false);
+  const [internalIsOpen, setInternalIsOpen] = useState(false);
+  const isControlled = controlledIsOpen !== undefined;
+  const isCustomizerOpen = isControlled ? controlledIsOpen : internalIsOpen;
+
+  const handleToggle = () => {
+    if (onToggleCustomizer) {
+      onToggleCustomizer();
+    } else {
+      setInternalIsOpen((prev) => !prev);
+    }
+  };
+
+  const handleClose = () => {
+    if (onCloseCustomizer) {
+      onCloseCustomizer();
+    } else {
+      setInternalIsOpen(false);
+    }
+  };
   return (
     <div
       className="cognora-drawing-toolbar"
@@ -168,7 +194,7 @@ export const SmartZeroDrawingToolbar: React.FC<SmartZeroDrawingToolbarProps> = (
         className={`cognora-drawing-toolbar__btn ${
           isCustomizerOpen ? "active" : ""
         }`}
-        onClick={() => setIsCustomizerOpen((prev) => !prev)}
+        onClick={handleToggle}
         title="Customization Studio & Options (...)"
         aria-label="Customize and styling"
         aria-expanded={isCustomizerOpen}
@@ -176,13 +202,13 @@ export const SmartZeroDrawingToolbar: React.FC<SmartZeroDrawingToolbarProps> = (
         <IconDotsHorizontal size={18} />
       </button>
 
-      {/* Expandable Customizer Panel */}
-      {isCustomizerOpen && (
+      {/* Expandable Customizer Panel (rendered internally only if uncontrolled) */}
+      {!isControlled && isCustomizerOpen && (
         <SmartZeroCustomizerPanel
           excalidrawAPI={excalidrawAPI}
           activeTool={activeTool}
           onSelectTool={onSelectTool}
-          onClose={() => setIsCustomizerOpen(false)}
+          onClose={handleClose}
         />
       )}
     </div>

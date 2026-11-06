@@ -3,6 +3,10 @@ import React, { useState, useEffect } from "react";
 import { IconSparkles } from "./SmartZeroIcons";
 
 import type { CodeContext } from "../ai/visual-dsl";
+import type {
+  CodeArtifact,
+  SupportedLanguage,
+} from "../ai/code-generation/code-artifact-service";
 
 export type PanelTabType = "analyze" | "explain" | "code" | "practice";
 
@@ -128,6 +132,9 @@ export interface SmartZeroContextualPanelProps {
     code?: string;
     problem_summary?: string;
   };
+  codeArtifact?: CodeArtifact | null;
+  selectedLanguage?: SupportedLanguage;
+  onSelectLanguage?: (lang: SupportedLanguage) => void;
   practiceData?: PracticeModel;
   capabilities?: readonly string[] | string[];
   overlayControls?: OverlayDirectionalControls;
@@ -142,7 +149,9 @@ export const DEFAULT_PANEL_CAPABILITIES: readonly PanelTabType[] = [
   "practice",
 ] as const;
 
-export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> = ({
+export const SmartZeroContextualPanel: React.FC<
+  SmartZeroContextualPanelProps
+> = ({
   activeTab,
   onTabChange,
   onClose,
@@ -150,11 +159,20 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
   explainData,
   codeContext,
   codeSolution,
+  codeArtifact,
+  selectedLanguage,
+  onSelectLanguage,
   practiceData,
   capabilities = DEFAULT_PANEL_CAPABILITIES,
   overlayControls,
 }) => {
-  const [selectedLanguage, setSelectedLanguage] = useState<string>("python");
+  const [internalLanguage, setInternalLanguage] =
+    useState<SupportedLanguage>("python");
+  const activeLanguage: SupportedLanguage =
+    selectedLanguage ||
+    (codeArtifact?.language as SupportedLanguage) ||
+    internalLanguage;
+  const [codeViewMode, setCodeViewMode] = useState<"full" | "step">("full");
   const [copied, setCopied] = useState<boolean>(false);
 
   // Auto-fallback if activeTab is not permitted in capabilities
@@ -172,14 +190,29 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
   const hasActiveLesson = steps.length > 0;
   const currentStepNum = steps.findIndex((s) => s.isActive) + 1 || 1;
 
-  const activeCode =
-    codeContext?.code ||
-    codeSolution?.code ||
-    (hasActiveLesson
-      ? "# Code implementation for active lesson step"
-      : "# Smart Zero Code Inspector\n# Ask a DSA question below to view algorithm implementations and live highlights.");
+  // Active step and code resolution
+  const activeStep = codeArtifact?.stepContexts?.[codeArtifact.activeStepIndex];
+  const stepSnippet = activeStep?.snippet;
+  const fullCode =
+    codeArtifact?.fullSource || codeContext?.code || codeSolution?.code;
 
-  const highlightLines = codeContext?.highlightLines || [8, 9, 10];
+  const activeCode =
+    codeViewMode === "step" && stepSnippet
+      ? stepSnippet
+      : fullCode ||
+        (hasActiveLesson
+          ? "# Code implementation for active lesson step"
+          : "# Smart Zero Code Inspector\n# Ask a DSA question below to view algorithm implementations and live highlights.");
+
+  const highlightLines =
+    codeViewMode === "full"
+      ? activeStep?.highlightLines || codeContext?.highlightLines || []
+      : [];
+
+  const handleSelectLanguage = (lang: SupportedLanguage) => {
+    setInternalLanguage(lang);
+    onSelectLanguage?.(lang);
+  };
 
   const handleCopyCode = (e: React.MouseEvent) => {
     const win = e.currentTarget?.ownerDocument?.defaultView;
@@ -281,9 +314,9 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
             </div>
             <h4>No Active Lesson</h4>
             <p>
-              Ask Smart Zero to visualize any algorithm, data structure, or concept
-              to explore interactive controls, step-by-step logic, code, and
-              practice problems.
+              Ask Smart Zero to visualize any algorithm, data structure, or
+              concept to explore interactive controls, step-by-step logic, code,
+              and practice problems.
             </p>
           </div>
         ) : (
@@ -898,6 +931,7 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
                   gap: "12px",
                 }}
               >
+                {/* Language Switcher and Copy Action */}
                 <div
                   style={{
                     display: "flex",
@@ -906,28 +940,41 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
                   }}
                 >
                   <div style={{ display: "flex", gap: "6px" }}>
-                    {["python", "javascript", "java", "cpp"].map((lang) => (
-                      <button
-                        key={lang}
-                        type="button"
-                        style={{
-                          background:
-                            selectedLanguage === lang ? "#0f172a" : "#f1f5f9",
-                          color:
-                            selectedLanguage === lang ? "#ffffff" : "#475569",
-                          border: "none",
-                          borderRadius: "9999px",
-                          padding: "4px 10px",
-                          fontSize: "11px",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          textTransform: "capitalize",
-                        }}
-                        onClick={() => setSelectedLanguage(lang)}
-                      >
-                        {lang === "cpp" ? "C++" : lang}
-                      </button>
-                    ))}
+                    {(["python", "javascript", "java", "cpp"] as const).map(
+                      (lang) => {
+                        const isSelected = activeLanguage === lang;
+                        const label =
+                          lang === "cpp"
+                            ? "C++"
+                            : lang === "javascript"
+                            ? "JS"
+                            : lang === "python"
+                            ? "Python"
+                            : "Java";
+                        return (
+                          <button
+                            key={lang}
+                            type="button"
+                            style={{
+                              background: isSelected ? "#0f172a" : "#f1f5f9",
+                              color: isSelected ? "#ffffff" : "#475569",
+                              border: isSelected
+                                ? "1px solid #0f172a"
+                                : "1px solid #e2e8f0",
+                              borderRadius: "9999px",
+                              padding: "4px 10px",
+                              fontSize: "11px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              transition: "all 0.15s ease",
+                            }}
+                            onClick={() => handleSelectLanguage(lang)}
+                          >
+                            {label}
+                          </button>
+                        );
+                      },
+                    )}
                   </div>
                   <button
                     type="button"
@@ -936,14 +983,123 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
                       border: "none",
                       fontSize: "11px",
                       fontWeight: 600,
-                      color: "#2563eb",
+                      color: copied ? "#16a34a" : "#2563eb",
                       cursor: "pointer",
+                      padding: "4px 6px",
+                      borderRadius: "6px",
+                      transition: "all 0.15s ease",
                     }}
                     onClick={handleCopyCode}
                   >
                     {copied ? "Copied!" : "Copy Code"}
                   </button>
                 </div>
+
+                {/* View Mode Toggle (Full Implementation vs Current Step) */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    background: "rgba(15, 23, 42, 0.04)",
+                    borderRadius: "10px",
+                    padding: "3px",
+                    border: "1px solid rgba(226, 232, 240, 0.8)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    style={{
+                      flex: 1,
+                      padding: "5px 8px",
+                      fontSize: "11px",
+                      fontWeight: 600,
+                      borderRadius: "8px",
+                      border: "none",
+                      background:
+                        codeViewMode === "full" ? "#ffffff" : "transparent",
+                      color: codeViewMode === "full" ? "#0f172a" : "#64748b",
+                      boxShadow:
+                        codeViewMode === "full"
+                          ? "0 1px 3px rgba(0,0,0,0.08)"
+                          : "none",
+                      cursor: "pointer",
+                      transition: "all 0.15s ease",
+                    }}
+                    onClick={() => setCodeViewMode("full")}
+                  >
+                    Full Implementation
+                  </button>
+                  <button
+                    type="button"
+                    style={{
+                      flex: 1,
+                      padding: "5px 8px",
+                      fontSize: "11px",
+                      fontWeight: 600,
+                      borderRadius: "8px",
+                      border: "none",
+                      background:
+                        codeViewMode === "step" ? "#ffffff" : "transparent",
+                      color: codeViewMode === "step" ? "#0f172a" : "#64748b",
+                      boxShadow:
+                        codeViewMode === "step"
+                          ? "0 1px 3px rgba(0,0,0,0.08)"
+                          : "none",
+                      cursor: "pointer",
+                      transition: "all 0.15s ease",
+                    }}
+                    onClick={() => setCodeViewMode("step")}
+                  >
+                    Current Step
+                  </button>
+                </div>
+
+                {/* Active Step Subtitle / Banner */}
+                {activeStep && (
+                  <div
+                    style={{
+                      background: "rgba(37, 99, 235, 0.06)",
+                      border: "1px solid rgba(37, 99, 235, 0.18)",
+                      borderRadius: "10px",
+                      padding: "7px 11px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        color: "#1e40af",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      Step {(codeArtifact?.activeStepIndex ?? 0) + 1}:{" "}
+                      {activeStep.title}
+                    </div>
+                    {codeViewMode === "full" && highlightLines.length > 0 && (
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          fontWeight: 500,
+                          color: "#3b82f6",
+                          background: "rgba(59, 130, 246, 0.12)",
+                          padding: "2px 6px",
+                          borderRadius: "6px",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        Lines {highlightLines[0]}-
+                        {highlightLines[highlightLines.length - 1]}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <pre
                   style={{
@@ -956,6 +1112,7 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
                       'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
                     lineHeight: 1.6,
                     overflowX: "auto",
+                    maxHeight: "440px",
                     margin: 0,
                   }}
                 >
@@ -968,10 +1125,13 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
                           key={idx}
                           style={{
                             background: isHighlighted
-                              ? "rgba(59, 130, 246, 0.25)"
+                              ? "rgba(59, 130, 246, 0.28)"
                               : "transparent",
+                            borderLeft: isHighlighted
+                              ? "3px solid #3b82f6"
+                              : "3px solid transparent",
                             padding: "0 6px",
-                            borderRadius: "4px",
+                            borderRadius: "2px",
                             display: "flex",
                             gap: "10px",
                           }}
@@ -980,7 +1140,7 @@ export const SmartZeroContextualPanel: React.FC<SmartZeroContextualPanelProps> =
                             style={{
                               color: isHighlighted ? "#60a5fa" : "#475569",
                               userSelect: "none",
-                              width: "20px",
+                              width: "22px",
                               textAlign: "right",
                             }}
                           >
