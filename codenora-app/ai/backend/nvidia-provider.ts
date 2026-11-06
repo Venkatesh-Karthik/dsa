@@ -73,8 +73,9 @@ export {
 };
 
 export const NVIDIA_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1";
-export const NVIDIA_DEFAULT_MODEL = "z-ai/glm-5-3";
-export const NVIDIA_DEFAULT_WIRE_MODEL = "z-ai/glm-5.3";
+export const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
+export const NVIDIA_DEFAULT_WIRE_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
+export const NVIDIA_FALLBACK_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 export const GLM_CONTEXT_WINDOW = 1048576;
 export const NVIDIA_CONTEXT_WINDOW = 1048576;
 export const NVIDIA_DEFAULT_MAX_TOKENS = 4096;
@@ -86,10 +87,17 @@ export const NVIDIA_REPAIR_TIMEOUT_MS = 60000;
 
 export function normalizeWireModel(model: string): string {
   const trimmed = (model || "").trim();
-  if (trimmed === "z-ai/glm-5-3" || trimmed === "glm-5-3" || trimmed === "glm-5.3") {
+  if (
+    !trimmed ||
+    trimmed === "z-ai/glm-5-3" ||
+    trimmed === "glm-5-3" ||
+    trimmed === "glm-5.3" ||
+    trimmed === "z-ai/glm-5.3" ||
+    trimmed.includes("super-120b")
+  ) {
     return NVIDIA_DEFAULT_WIRE_MODEL;
   }
-  return trimmed || NVIDIA_DEFAULT_WIRE_MODEL;
+  return trimmed;
 }
 
 export function resolveNvidiaMaxTokens(): number {
@@ -459,12 +467,13 @@ export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
     timeoutMs: number,
     requestId: string = "unknown",
     estimatedInputTokens: number = 0,
+    overrideWireModel?: string,
   ): Promise<string> {
     const tStart = Date.now();
     let tFirstByte: number | null = null;
     let tFirstToken: number | null = null;
     let tFirstContentToken: number | null = null;
-    const wireModel = normalizeWireModel(this.model);
+    const wireModel = overrideWireModel || normalizeWireModel(this.model);
 
     console.info(
       `[COGNORA][AI][NVIDIA][CONFIG] provider=nvidia model=${this.model} maxTokens=${this.maxTokens} reasoningEffort=${this.reasoningEffort} reasoningBudget=${this.reasoningBudget} stream=${this.stream}`,
@@ -590,6 +599,24 @@ export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
 
     if (!rawResponse.ok) {
       if (idleTimeoutId) clearTimeout(idleTimeoutId);
+
+      // Automatic fallback if requested model is 410 Gone (EOL) or 404 Not Found
+      if (
+        (rawResponse.status === 410 || rawResponse.status === 404) &&
+        wireModel !== NVIDIA_FALLBACK_MODEL
+      ) {
+        console.warn(
+          `[SMART_ZERO][AI][NVIDIA] Model "${wireModel}" returned HTTP ${rawResponse.status}. Automatically retrying with active production model: "${NVIDIA_FALLBACK_MODEL}"`,
+        );
+        return this.executeCompletionCall(
+          messages,
+          timeoutMs,
+          requestId,
+          estimatedInputTokens,
+          NVIDIA_FALLBACK_MODEL,
+        );
+      }
+
       let errorMessage = `NVIDIA API returned HTTP ${rawResponse.status}`;
       try {
         const errorJson = (await rawResponse.json()) as {
@@ -944,10 +971,17 @@ export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
     }
 
     if (!content || content.trim().length === 0) {
-      throw new NvidiaEmptyCompletionError(
-        "NVIDIA NIM returned empty completion content.",
-        this.name,
-      );
+      if (accumulatedReasoning && accumulatedReasoning.includes("{")) {
+        console.warn(
+          "[COGNORA][AI][NVIDIA] Content was empty, extracting from reasoning_content fallback",
+        );
+        content = accumulatedReasoning;
+      } else {
+        throw new NvidiaEmptyCompletionError(
+          "NVIDIA NIM returned empty completion content.",
+          this.name,
+        );
+      }
     }
 
     const durationAfter = Date.now() - tStart;

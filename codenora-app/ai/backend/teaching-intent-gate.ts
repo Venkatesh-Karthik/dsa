@@ -71,21 +71,37 @@ export function verifyTeachingPlanIntegrity(
     [key: string]: any;
   },
 ): TeachingPlanIntegrityResult {
-  const returnedTopic = (
+  const stepTexts = Array.isArray(response.steps)
+    ? response.steps
+        .map((s: any) => `${s.title || ""} ${s.explanation || ""}`)
+        .join(" ")
+    : "";
+  const transformationTexts = Array.isArray(response.transformations)
+    ? response.transformations
+        .map((t: any) => `${t.title || ""} ${t.explanation || ""}`)
+        .join(" ")
+    : "";
+
+  const rawTopic = (
     response.intent?.concept ||
     response.topic ||
     response.visualLesson?.concept ||
     response.visualLesson?.title ||
+    stepTexts ||
+    transformationTexts ||
     ""
   ).toLowerCase();
+  const returnedTopic = rawTopic.replace(/[_-]+/g, " ");
 
   const returnedVariant = (
     response.intent?.variant ||
     response.visualLesson?.domain ||
     ""
-  ).toLowerCase();
+  ).toLowerCase().replace(/[_-]+/g, " ");
 
-  const returnedOperation = (response.intent?.operation || "").toLowerCase();
+  const returnedOperation = (response.intent?.operation || "")
+    .toLowerCase()
+    .replace(/[_-]+/g, " ");
 
   // 1. Concept Verification
   if (intent.concept !== "general") {
@@ -100,9 +116,9 @@ export function verifyTeachingPlanIntegrity(
       if (!isList) {
         return {
           valid: false,
-          mismatchReason: `User requested Linked List, but AI returned '${returnedTopic}'.`,
+          mismatchReason: `User requested Linked List, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: expectedConcept },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     } else if (expectedConcept === "avl_tree") {
@@ -112,9 +128,9 @@ export function verifyTeachingPlanIntegrity(
       if (!isAvl) {
         return {
           valid: false,
-          mismatchReason: `User requested AVL Tree, but AI returned '${returnedTopic}'.`,
+          mismatchReason: `User requested AVL Tree, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "avl_tree" },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     } else if (expectedConcept === "bst") {
@@ -124,9 +140,9 @@ export function verifyTeachingPlanIntegrity(
       if (!isBst && !returnedTopic.includes("tree")) {
         return {
           valid: false,
-          mismatchReason: `User requested Binary Search Tree, but AI returned '${returnedTopic}'.`,
+          mismatchReason: `User requested Binary Search Tree, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "bst" },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     } else if (expectedConcept === "dijkstra") {
@@ -134,9 +150,9 @@ export function verifyTeachingPlanIntegrity(
       if (!isDijkstra) {
         return {
           valid: false,
-          mismatchReason: `User requested Dijkstra's Algorithm, but AI returned '${returnedTopic}'.`,
+          mismatchReason: `User requested Dijkstra's Algorithm, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "dijkstra" },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     } else if (expectedConcept === "bellman_ford") {
@@ -145,19 +161,22 @@ export function verifyTeachingPlanIntegrity(
       if (!isBellman) {
         return {
           valid: false,
-          mismatchReason: `Algorithm substitution: User requested Bellman-Ford Algorithm, but AI returned '${returnedTopic}'.`,
+          mismatchReason: `Algorithm substitution: User requested Bellman-Ford Algorithm, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "bellman_ford" },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     } else if (expectedConcept === "binary_search") {
-      const isBinSearch = returnedTopic.includes("binary search");
+      const isBinSearch =
+        returnedTopic.includes("binary search") ||
+        rawTopic.includes("binary_search") ||
+        (returnedTopic.includes("binary") && returnedTopic.includes("search"));
       if (!isBinSearch) {
         return {
           valid: false,
-          mismatchReason: `User requested Binary Search, but AI returned '${returnedTopic}'.`,
+          mismatchReason: `User requested Binary Search, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "binary_search" },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     } else if (expectedConcept === "bfs") {
@@ -168,9 +187,9 @@ export function verifyTeachingPlanIntegrity(
       if (!isBfs || returnedTopic.includes("depth-first")) {
         return {
           valid: false,
-          mismatchReason: `User requested BFS (Breadth-First Search), but AI returned '${returnedTopic}'.`,
+          mismatchReason: `User requested BFS (Breadth-First Search), but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "bfs" },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     } else if (expectedConcept === "dfs") {
@@ -179,9 +198,9 @@ export function verifyTeachingPlanIntegrity(
       if (!isDfs || returnedTopic.includes("breadth-first")) {
         return {
           valid: false,
-          mismatchReason: `User requested DFS (Depth-First Search), but AI returned '${returnedTopic}'.`,
+          mismatchReason: `User requested DFS (Depth-First Search), but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "dfs" },
-          received: { topic: returnedTopic },
+          received: { topic: rawTopic || returnedTopic },
         };
       }
     }

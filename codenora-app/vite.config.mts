@@ -26,10 +26,10 @@ export default defineConfig(({ mode }) => {
   if (combinedEnv.NVIDIA_API_KEY && !process.env.NVIDIA_API_KEY) {
     process.env.NVIDIA_API_KEY = combinedEnv.NVIDIA_API_KEY;
   }
-  if (combinedEnv.NVIDIA_MODEL && !combinedEnv.NVIDIA_MODEL.includes("super-120b")) {
+  if (combinedEnv.NVIDIA_MODEL && !combinedEnv.NVIDIA_MODEL.includes("super-120b") && !combinedEnv.NVIDIA_MODEL.includes("glm-5")) {
     process.env.NVIDIA_MODEL = combinedEnv.NVIDIA_MODEL;
   } else {
-    process.env.NVIDIA_MODEL = "z-ai/glm-5-3";
+    process.env.NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
   }
   if (combinedEnv.NVIDIA_BASE_URL && !process.env.NVIDIA_BASE_URL) {
     process.env.NVIDIA_BASE_URL = combinedEnv.NVIDIA_BASE_URL;

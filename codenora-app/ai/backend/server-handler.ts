@@ -69,9 +69,10 @@ export function ensureServerEnvLoaded(): void {
   }
   if (
     !process.env.NVIDIA_MODEL ||
-    process.env.NVIDIA_MODEL.includes("super-120b")
+    process.env.NVIDIA_MODEL.includes("super-120b") ||
+    process.env.NVIDIA_MODEL.includes("glm-5")
   ) {
-    process.env.NVIDIA_MODEL = "z-ai/glm-5-3";
+    process.env.NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
   }
 }
 
@@ -83,7 +84,7 @@ export function logStartupConfiguration(): void {
   const primaryProvider =
     process.env.COGNORA_PRIMARY_PROVIDER || process.env.AI_PROVIDER || "nvidia";
   const primaryModel =
-    process.env.NVIDIA_MODEL || "z-ai/glm-5-3";
+    process.env.NVIDIA_MODEL || "nvidia/nemotron-3-ultra-550b-a55b";
   const maxTokens =
     process.env.NVIDIA_MAX_TOKENS || process.env.COGNORA_MAX_TOKENS || "4096";
   const nvidiaKeyStatus =

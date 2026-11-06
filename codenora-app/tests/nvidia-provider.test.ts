@@ -127,13 +127,13 @@ describe("NvidiaGLMProvider", () => {
       expect(provider.name).toBe("NVIDIA GLM-5.3");
     });
 
-    it("defaults to GLM-5.3 model and base URL", () => {
+    it("defaults to Ultra 550B model and base URL", () => {
       const provider = new NvidiaGLMProvider();
       expect(provider.getModel()).toBe(NVIDIA_DEFAULT_MODEL);
       expect(provider.getBaseUrl()).toBe(NVIDIA_DEFAULT_BASE_URL);
-      expect(NVIDIA_DEFAULT_MODEL).toBe("z-ai/glm-5-3");
-      expect(NVIDIA_DEFAULT_WIRE_MODEL).toBe("z-ai/glm-5.3");
-      expect(normalizeWireModel("z-ai/glm-5-3")).toBe("z-ai/glm-5.3");
+      expect(NVIDIA_DEFAULT_MODEL).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+      expect(NVIDIA_DEFAULT_WIRE_MODEL).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+      expect(normalizeWireModel("z-ai/glm-5-3")).toBe("nvidia/nemotron-3-ultra-550b-a55b");
     });
 
     it("defaults to NVIDIA_DEFAULT_MAX_TOKENS max tokens", () => {
@@ -452,7 +452,7 @@ describe("NvidiaGLMProvider", () => {
         fetchFn: mockFetch as unknown as typeof fetch,
       });
 
-      expect(provider.getModel()).toBe("z-ai/glm-5-3");
+      expect(provider.getModel()).toBe("nvidia/nemotron-3-ultra-550b-a55b");
 
       await provider.generateTeachingLesson({
         prompt: "AVL Insert 30",
@@ -462,7 +462,7 @@ describe("NvidiaGLMProvider", () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
       const callArgs = mockFetch.mock.calls[0];
       const requestBody = JSON.parse(callArgs[1].body);
-      expect(requestBody.model).toBe("z-ai/glm-5.3");
+      expect(requestBody.model).toBe("nvidia/nemotron-3-ultra-550b-a55b");
     });
 
     // Test A: NVIDIA valid non-streaming response
