@@ -497,6 +497,10 @@ export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
       reasoning_effort: this.reasoningEffort,
     };
 
+    if (wireModel.includes("nemotron")) {
+      bodyObj.chat_template_kwargs = { enable_thinking: true };
+    }
+
     // NOTE: On NVIDIA NIM with vLLM V2 runner, passing reasoning_budget triggers:
     // "ValueError: thinking_token_budget is not yet supported by the V2 model runner."
     // and returns HTTP 400 or SSE 500 error. Only attach if explicitly enabled.

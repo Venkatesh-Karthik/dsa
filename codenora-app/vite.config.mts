@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => {
   if (combinedEnv.COGNORA_TEACH_MAX_TOKENS && !process.env.COGNORA_TEACH_MAX_TOKENS) {
     process.env.COGNORA_TEACH_MAX_TOKENS = combinedEnv.COGNORA_TEACH_MAX_TOKENS;
   }
-  if (combinedEnv.NVIDIA_API_KEY && !process.env.NVIDIA_API_KEY) {
+  if (combinedEnv.NVIDIA_API_KEY) {
     process.env.NVIDIA_API_KEY = combinedEnv.NVIDIA_API_KEY;
   }
   if (combinedEnv.NVIDIA_MODEL && !combinedEnv.NVIDIA_MODEL.includes("super-120b") && !combinedEnv.NVIDIA_MODEL.includes("glm-5")) {
@@ -31,22 +31,22 @@ export default defineConfig(({ mode }) => {
   } else {
     process.env.NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
   }
-  if (combinedEnv.NVIDIA_BASE_URL && !process.env.NVIDIA_BASE_URL) {
+  if (combinedEnv.NVIDIA_BASE_URL) {
     process.env.NVIDIA_BASE_URL = combinedEnv.NVIDIA_BASE_URL;
   }
-  if (combinedEnv.NVIDIA_REASONING_EFFORT && !process.env.NVIDIA_REASONING_EFFORT) {
+  if (combinedEnv.NVIDIA_REASONING_EFFORT) {
     process.env.NVIDIA_REASONING_EFFORT = combinedEnv.NVIDIA_REASONING_EFFORT;
   }
-  if (combinedEnv.NVIDIA_STREAM && !process.env.NVIDIA_STREAM) {
+  if (combinedEnv.NVIDIA_STREAM) {
     process.env.NVIDIA_STREAM = combinedEnv.NVIDIA_STREAM;
   }
-  if (combinedEnv.NVIDIA_TEMPERATURE && !process.env.NVIDIA_TEMPERATURE) {
+  if (combinedEnv.NVIDIA_TEMPERATURE) {
     process.env.NVIDIA_TEMPERATURE = combinedEnv.NVIDIA_TEMPERATURE;
   }
-  if (combinedEnv.NVIDIA_CONTEXT_WINDOW && !process.env.NVIDIA_CONTEXT_WINDOW) {
+  if (combinedEnv.NVIDIA_CONTEXT_WINDOW) {
     process.env.NVIDIA_CONTEXT_WINDOW = combinedEnv.NVIDIA_CONTEXT_WINDOW;
   }
-  if (combinedEnv.NVIDIA_MAX_TOKENS && !process.env.NVIDIA_MAX_TOKENS) {
+  if (combinedEnv.NVIDIA_MAX_TOKENS) {
     process.env.NVIDIA_MAX_TOKENS = combinedEnv.NVIDIA_MAX_TOKENS;
   }
   if (combinedEnv.COGNORA_PRIMARY_PROVIDER && !process.env.COGNORA_PRIMARY_PROVIDER) {
