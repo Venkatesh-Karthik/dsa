@@ -330,13 +330,42 @@ export function understandQuestion(
     /\b(?:into|in|on)\s+(?:an?\s+)?([A-Za-z0-9_\s-]+?)(?:\s+step|\s+in order|\s+then|[:;.,]|$)/i,
   );
   if (targetMatch && targetMatch[1]) {
-    const candidateTarget = targetMatch[1].trim();
+    let candidateTarget = targetMatch[1].trim();
+    // Strip trailing sequencing words ("first", "initially", "then", "next")
+    candidateTarget = candidateTarget
+      .replace(/\b(first|initially|second|next|then|finally|at first)\b/gi, "")
+      .trim();
     if (
       candidateTarget.length > 1 &&
       !/^(?:this|that|the|an?|order|detail|depth)\b/i.test(candidateTarget)
     ) {
       concept = candidateTarget;
     }
+  }
+
+  // Normalize DSA canonical names
+  if (
+    /\b(doubly|double)\s*(linked\s*list|list)\b/i.test(concept) ||
+    /\b(doubly|double)\s*(linked\s*list|list)\b/i.test(p)
+  ) {
+    concept = "Doubly Linked List";
+  } else if (
+    /\b(singly|single)\s*(linked\s*list|list)\b/i.test(concept) ||
+    /\blinked\s*list\b/i.test(concept) ||
+    /\b(singly|single)\s*(linked\s*list|list)\b/i.test(p) ||
+    /\blinked\s*list\b/i.test(p)
+  ) {
+    concept = "Linked List";
+  } else if (
+    /\bbinary\s*search\b/i.test(concept) ||
+    /\bbinary\s*search\b/i.test(p)
+  ) {
+    concept = "Binary Search";
+  } else if (
+    /\bdijkstra\b/i.test(concept) ||
+    /\bdijkstra\b/i.test(p)
+  ) {
+    concept = "Dijkstra's Algorithm";
   }
 
   // 3. Determine Scope

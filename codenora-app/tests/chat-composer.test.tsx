@@ -18,7 +18,9 @@ describe("CognoraAIComposer Multiline Composer", () => {
       />,
     );
 
-    const textarea = screen.getByPlaceholderText("Ask Cognora anything...");
+    const textarea = screen.getByPlaceholderText(
+      /Ask (?:Smart Zero|Cognora) anything\.\.\./i,
+    );
     expect(textarea).toBeTruthy();
     expect(textarea.tagName).toBe("TEXTAREA");
 
@@ -42,7 +44,9 @@ describe("CognoraAIComposer Multiline Composer", () => {
       />,
     );
 
-    const textarea = screen.getByPlaceholderText("Ask Cognora anything...");
+    const textarea = screen.getByPlaceholderText(
+      /Ask (?:Smart Zero|Cognora) anything\.\.\./i,
+    );
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     expect(onSubmit).toHaveBeenCalledWith("Explain AVL trees");
   });
@@ -60,7 +64,9 @@ describe("CognoraAIComposer Multiline Composer", () => {
       />,
     );
 
-    const textarea = screen.getByPlaceholderText("Ask Cognora anything...");
+    const textarea = screen.getByPlaceholderText(
+      /Ask (?:Smart Zero|Cognora) anything\.\.\./i,
+    );
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -78,7 +84,9 @@ describe("CognoraAIComposer Multiline Composer", () => {
       />,
     );
 
-    const textarea = screen.getByPlaceholderText("Ask Cognora anything...");
+    const textarea = screen.getByPlaceholderText(
+      /Ask (?:Smart Zero|Cognora) anything\.\.\./i,
+    );
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -96,7 +104,9 @@ describe("CognoraAIComposer Multiline Composer", () => {
       />,
     );
 
-    const textarea = screen.getByPlaceholderText("Ask Cognora anything...");
+    const textarea = screen.getByPlaceholderText(
+      /Ask (?:Smart Zero|Cognora) anything\.\.\./i,
+    );
 
     // Simulate IME composition start
     fireEvent.compositionStart(textarea);

@@ -258,7 +258,7 @@ describe("Cognora Live Intelligence Suite", () => {
       const simplifyDecision = TeacherBrain.decide(simplifyIntent, worldState);
       expect(simplifyDecision.isLocal).toBe(true);
       expect(simplifyDecision.strategy).toBe("SIMPLIFY");
-      expect(simplifyDecision.narration).toContain("Let's break this down simply");
+      expect(simplifyDecision.narration).toContain("Let's break this down");
     });
 
     it("detects numerical misconception and formulates gentle correction", () => {

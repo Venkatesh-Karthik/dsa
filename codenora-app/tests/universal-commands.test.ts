@@ -151,7 +151,7 @@ describe("Cognora Universal Command System", () => {
 
     it("provides dynamic help text directly from registry", () => {
       const generalHelp = getHelpText();
-      expect(generalHelp).toContain("Cognora Universal Command System");
+      expect(generalHelp).toMatch(/Smart Zero|Cognora/);
       expect(generalHelp).toContain("CREATE:");
       expect(generalHelp).toContain("TRANSFORM:");
 

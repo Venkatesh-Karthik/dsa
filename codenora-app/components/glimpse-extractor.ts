@@ -106,11 +106,11 @@ export function deriveCompactGlimpse(source: GlimpseSource): DerivedGlimpse {
     const whatChangedClean = cleanFormatting(
       ExplanationEngine.scrubMetadata(source.whatChanged),
     );
-    // Ignore raw graph/entity mutation debug dumps (e.g. "Added entity '25'; Connected...")
+    // Ignore raw graph/entity mutation debug dumps (e.g. "Added entity '25'; Connected...", "'25' highlighted...")
     const isRawDebugDump =
       whatChangedClean.includes(";") ||
       whatChangedClean.includes("->") ||
-      /^(?:Added entity|Removed entity|Connected|Disconnected)/i.test(
+      /^(?:Added entity|Removed entity|Connected|Disconnected|'.*?' (?:highlighted|inserted|found|marked|state changed|value updated))/i.test(
         whatChangedClean,
       );
 

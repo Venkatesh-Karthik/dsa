@@ -155,8 +155,18 @@ export class UniversalConceptIntelligenceEngine {
   } {
     // 0. Normalize User Intent & Gate Integrity
     const normalizedIntent = normalizeUserIntent(prompt);
+    let effectiveProposal = rawProposal;
     if (rawProposal) {
-      assertTeachingPlanIntegrity(normalizedIntent, rawProposal);
+      const integrityCheck = verifyTeachingPlanIntegrity(
+        normalizedIntent,
+        rawProposal,
+      );
+      if (!integrityCheck.valid) {
+        console.warn(
+          `[COGNORA][INTEGRITY_GATE] Proposal mismatch: ${integrityCheck.mismatchReason}. Authoritative deterministic executor will take over.`,
+        );
+        effectiveProposal = undefined;
+      }
     }
     const executor = AlgorithmExecutorRegistry.findExecutor(normalizedIntent);
 
@@ -164,19 +174,19 @@ export class UniversalConceptIntelligenceEngine {
     const understanding = understandQuestion(prompt);
 
     // 2. Formalize the Problem
-    const candidateEntities: Entity[] = [...(rawProposal?.entities || [])];
+    const candidateEntities: Entity[] = [...(effectiveProposal?.entities || [])];
     const candidateRelationships: Relationship[] = [
-      ...(rawProposal?.relationships || []),
+      ...(effectiveProposal?.relationships || []),
     ];
 
     // Identify all sources of initial visual actions
     const initialActions: VisualAction[] =
-      rawProposal?.visual_actions ||
-      (rawProposal as any)?.initialScene ||
-      (rawProposal as any)?.initial_scene ||
-      (rawProposal as any)?.visualLesson?.initialScene ||
-      (rawProposal as any)?.visualLesson?.initial_scene ||
-      (rawProposal as any)?.steps?.[0]?.visual_actions ||
+      effectiveProposal?.visual_actions ||
+      (effectiveProposal as any)?.initialScene ||
+      (effectiveProposal as any)?.initial_scene ||
+      (effectiveProposal as any)?.visualLesson?.initialScene ||
+      (effectiveProposal as any)?.visualLesson?.initial_scene ||
+      (effectiveProposal as any)?.steps?.[0]?.visual_actions ||
       [];
 
     // If no explicit semantic entities were provided in raw proposal, extract them universally from visual actions
@@ -463,11 +473,13 @@ export class UniversalConceptIntelligenceEngine {
         prompt,
       ) ||
       /\b(?:into|in|from|on)\s+\[[\d\s,.-]+\]/i.test(prompt) ||
-      Boolean(rawProposal?.entities && rawProposal.entities.length > 0);
+      Boolean(effectiveProposal?.entities && effectiveProposal.entities.length > 0);
 
     if (isIncrementalConstruction && !specifiesExistingBase) {
       state0Entities.clear();
       state0Rels.clear();
+      candidateEntities.length = 0;
+      candidateRelationships.length = 0;
     }
 
     let initialRootId: string | undefined;
@@ -479,11 +491,11 @@ export class UniversalConceptIntelligenceEngine {
     }
 
     const initialSemanticState = createSemanticState(0, "state-0", {
-      name: `${understanding.concept} Baseline`,
+      name: `Initial ${understanding.concept} Baseline`,
       description:
         state0Entities.size === 0
-          ? `Initial empty ${understanding.concept} baseline`
-          : "Initial state of the concept",
+          ? `Initial empty ${understanding.concept} baseline state`
+          : `Initial baseline state for ${understanding.concept} with ${state0Entities.size} elements.`,
       entities: state0Entities,
       relationships: state0Rels,
       properties: { phase: "initial", rootEntityId: initialRootId },
@@ -492,8 +504,12 @@ export class UniversalConceptIntelligenceEngine {
     // Helper to resolve entity by canonical ID or alias
     const findEntityInMap = (
       map: Map<string, Entity>,
-      targetId: string,
+      rawTargetId: any,
     ): { entity: Entity; id: string } | undefined => {
+      if (rawTargetId === undefined || rawTargetId === null) {
+        return undefined;
+      }
+      const targetId = String(rawTargetId);
       if (!targetId) {
         return undefined;
       }
@@ -512,7 +528,7 @@ export class UniversalConceptIntelligenceEngine {
       }
       const lower = targetId.toLowerCase();
       for (const [id, ent] of map.entries()) {
-        if (ent.label && ent.label.toLowerCase() === lower) {
+        if (ent.label && String(ent.label).toLowerCase() === lower) {
           return { entity: ent, id };
         }
       }
@@ -1884,12 +1900,11 @@ export class UniversalConceptIntelligenceEngine {
     };
 
     // Extract raw steps from proposal
-    // Extract raw steps from proposal
     let rawSteps =
-      rawProposal?.steps ||
-      rawProposal?.transformations ||
-      (rawProposal as any)?.visualLesson?.transformations ||
-      (rawProposal as any)?.visual_lesson?.transformations ||
+      effectiveProposal?.steps ||
+      effectiveProposal?.transformations ||
+      (effectiveProposal as any)?.visualLesson?.transformations ||
+      (effectiveProposal as any)?.visual_lesson?.transformations ||
       [];
 
     // Check if ordered operations require un-collapsing/synthesis
@@ -1928,6 +1943,8 @@ export class UniversalConceptIntelligenceEngine {
       );
       state0Entities.clear();
       state0Rels.clear();
+      candidateEntities.length = 0;
+      candidateRelationships.length = 0;
 
       const baselineOps = [
         ...(baselineStep.operations || []),
@@ -1979,7 +1996,14 @@ export class UniversalConceptIntelligenceEngine {
         return {
           title: `Step ${opIdx + 1}: ${opLabel}`,
           explanation: `Execute ${opType} operation${opVal !== undefined ? ` on ${opVal}` : ""}.`,
-          operations: [{ type: opType, value: opVal, target: opVal }],
+          operations: [
+            {
+              ...(typeof opItem === "object" ? opItem : {}),
+              type: opType,
+              value: opVal,
+              target: opVal,
+            },
+          ],
         };
       });
     } else if (rawSteps.length === 0 && filteredEntities.length > 0) {
@@ -2118,7 +2142,7 @@ export class UniversalConceptIntelligenceEngine {
     };
 
     // 4. Invariants
-    const customInvariants: Invariant[] = (rawProposal?.invariants || []).map(
+    const customInvariants: Invariant[] = (effectiveProposal?.invariants || []).map(
       (inv, idx) => ({
         id: `inv-custom-${idx + 1}`,
         statement:

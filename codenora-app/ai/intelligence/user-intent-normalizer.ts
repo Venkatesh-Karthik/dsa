@@ -36,7 +36,27 @@ export interface NormalizedUserIntent {
  * Parses raw user prompts into an authoritative NormalizedUserIntent
  */
 export function normalizeUserIntent(rawPrompt: string): NormalizedUserIntent {
-  const prompt = rawPrompt.trim();
+  let prompt = rawPrompt.trim();
+
+  // Strip prepended system or conversational context prefixes to isolate the genuine user question
+  const questionMatch = prompt.match(
+    /(?:Learner Question|Student Question|User Question|Question):\s*([\s\S]+)$/i,
+  );
+  if (questionMatch && questionMatch[1].trim()) {
+    prompt = questionMatch[1].trim();
+  } else if (prompt.includes("[COGNORA_CONTEXT]")) {
+    const afterContext = prompt.split("[COGNORA_CONTEXT]").pop() || prompt;
+    const cleaned = afterContext
+      .replace(
+        /^[\s\S]*?(?:Concept:[^\n]*\n|Active Step:[^\n]*\n|Timeline Position:[^\n]*\n)+/i,
+        "",
+      )
+      .trim();
+    if (cleaned) {
+      prompt = cleaned;
+    }
+  }
+
   const lower = prompt.toLowerCase();
 
   // 1. Determine Mode
@@ -51,40 +71,18 @@ export function normalizeUserIntent(rawPrompt: string): NormalizedUserIntent {
   let concept = "general";
   let variant = "standard";
 
-  // Check Doubly Linked List vs Singly Linked List
-  if (/\b(doubly|double)\s*(linked\s*list|list)\b/i.test(lower)) {
-    concept = "doubly_linked_list";
-    variant = "doubly";
-  } else if (/\b(singly|single)\s*(linked\s*list|list)\b/i.test(lower)) {
-    concept = "linked_list";
-    variant = "singly";
-  } else if (/\b(linked\s*list|list\s+node)\b/i.test(lower)) {
-    concept = "linked_list";
-    variant = "singly";
+  // Binary Search Tree (BST)
+  if (/\b(bst|binary\s*search\s*tree)\b/i.test(lower)) {
+    concept = "bst";
+    variant = "bst";
   }
   // AVL Tree
   else if (/\b(avl|avl\s*tree|self[- ]balancing\s*tree)\b/i.test(lower)) {
     concept = "avl_tree";
     variant = "avl";
   }
-  // Binary Search Tree (BST)
-  else if (/\b(bst|binary\s*search\s*tree)\b/i.test(lower)) {
-    concept = "bst";
-    variant = "bst";
-  }
-  // Heap / Priority Queue
-  else if (/\b(min[- ]heap)\b/i.test(lower)) {
-    concept = "heap";
-    variant = "min_heap";
-  } else if (/\b(max[- ]heap)\b/i.test(lower)) {
-    concept = "heap";
-    variant = "max_heap";
-  } else if (/\b(heap|priority\s*queue)\b/i.test(lower)) {
-    concept = "heap";
-    variant = "min_heap";
-  }
-  // Binary Search
-  else if (/\b(binary\s*search)\b/i.test(lower)) {
+  // Binary Search on array (prioritized before generic list checks, but not tree)
+  else if (/\b(binary\s*search)\b/i.test(lower) && !/\b(tree|bst)\b/i.test(lower)) {
     concept = "binary_search";
     variant = "sorted_array";
   }
@@ -102,6 +100,28 @@ export function normalizeUserIntent(rawPrompt: string): NormalizedUserIntent {
   else if (/\b(bellman[- ]ford)\b/i.test(lower)) {
     concept = "bellman_ford";
     variant = "directed_weighted_graph";
+  }
+  // Heap / Priority Queue
+  else if (/\b(min[- ]heap)\b/i.test(lower)) {
+    concept = "heap";
+    variant = "min_heap";
+  } else if (/\b(max[- ]heap)\b/i.test(lower)) {
+    concept = "heap";
+    variant = "max_heap";
+  } else if (/\b(heap|priority\s*queue)\b/i.test(lower)) {
+    concept = "heap";
+    variant = "min_heap";
+  }
+  // Doubly Linked List vs Singly Linked List
+  else if (/\b(doubly|double)\s*(linked\s*list|list)\b/i.test(lower)) {
+    concept = "doubly_linked_list";
+    variant = "doubly";
+  } else if (/\b(singly|single)\s*(linked\s*list|list)\b/i.test(lower)) {
+    concept = "linked_list";
+    variant = "singly";
+  } else if (/\b(linked\s*list|list\s+node)\b/i.test(lower)) {
+    concept = "linked_list";
+    variant = "singly";
   }
   // BFS
   else if (
@@ -278,20 +298,44 @@ export function normalizeUserIntent(rawPrompt: string): NormalizedUserIntent {
     }
   }
 
-  // Match discrete insertions: "Insert 30, 20, 10" -> insert(30), insert(20), insert(10)
+  // Match discrete insertions: "Insert 25 into..." or "Insert 30, 20, 10"
   if (operation === "insert" && requestedOperations.length === 0) {
-    if (initialValues.length > 0) {
+    const singleInsertMatch = prompt.match(
+      /\b(?:insert(?:ing)?|add(?:ing)?)\s+(?:node\s+)?([0-9a-zA-Z_-]+)/i,
+    );
+    if (
+      singleInsertMatch &&
+      !IGNORED_OP_TARGETS.has(singleInsertMatch[1].toLowerCase())
+    ) {
+      const val = isNaN(Number(singleInsertMatch[1]))
+        ? singleInsertMatch[1]
+        : Number(singleInsertMatch[1]);
+      requestedOperations.push({ type: "insert", value: val });
+    } else if (initialValues.length > 0) {
       for (const val of initialValues) {
         requestedOperations.push({ type: "insert", value: val });
       }
-    } else {
-      const singleInsertMatch = prompt.match(/\b(?:insert|add)\s+([0-9a-zA-Z_-]+)/i);
-      if (singleInsertMatch) {
-        const val = isNaN(Number(singleInsertMatch[1]))
-          ? singleInsertMatch[1]
-          : Number(singleInsertMatch[1]);
-        requestedOperations.push({ type: "insert", value: val });
-      }
+    }
+  }
+
+  // Match discrete sorting passes if sorting concept without explicit sub-operations
+  if (
+    operation === "sort" &&
+    requestedOperations.length === 0 &&
+    initialValues.length > 1
+  ) {
+    const n = initialValues.length;
+    const stepCount = Math.min(10, Math.max(6, n - 1));
+    for (let i = 0; i < stepCount; i++) {
+      const idxA = i % (n - 1);
+      const idxB = idxA + 1;
+      requestedOperations.push({
+        type: "compare",
+        first: idxA,
+        second: idxB,
+        value: initialValues[idxA],
+        target: `arr-${idxA}`,
+      } as any);
     }
   }
 

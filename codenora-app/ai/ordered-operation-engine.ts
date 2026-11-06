@@ -48,14 +48,21 @@ export class OrderedOperationEngine {
       (corpus.includes("binary search") ||
         parsedOperations.some((op) => op.op === "search"))
     ) {
-      const hasRealCustomSteps =
+      const hasRealBinarySearchSteps =
         existingSteps &&
         existingSteps.length >= 2 &&
         existingSteps.some(
           (s: any) =>
-            !s.title?.startsWith("Initiate") && !s.title?.includes("Mechanism"),
+            /\b(mid|middle|midpoint|low|high|binary search|halv|discard|subarray|search range)\b/i.test(
+              `${s.title || ""} ${s.explanation || ""}`,
+            ),
+        ) &&
+        !existingSteps.some((s: any) =>
+          /\b(linked list|node [a-z0-9_-]+\.next)\b/i.test(
+            `${s.title || ""} ${s.explanation || ""}`,
+          ),
         );
-      if (hasRealCustomSteps) {
+      if (hasRealBinarySearchSteps) {
         return false;
       }
       return true;
@@ -63,13 +70,25 @@ export class OrderedOperationEngine {
 
     // 3. Check for Positional Linked List Insertion
     if (
-      (corpus.includes("between") || corpus.includes("linked list") || /->|→/.test(prompt)) &&
+      (corpus.includes("between") ||
+        corpus.includes("linked list") ||
+        /->|→/.test(prompt)) &&
       (parsedOperations.some((op) => op.op === "insert") ||
         corpus.includes("insert"))
     ) {
-      if (!existingSteps || existingSteps.length < 3) {
-        return true;
+      const hasRealLinkedListSteps =
+        existingSteps &&
+        existingSteps.length >= 5 &&
+        existingSteps.some(
+          (s: any) =>
+            /\b(predecessor|successor|rewire|allocate node)\b/i.test(
+              `${s.title || ""} ${s.explanation || ""}`,
+            ),
+        );
+      if (hasRealLinkedListSteps) {
+        return false;
       }
+      return true;
     }
 
     // 4. Check for Dijkstra specifically
@@ -125,10 +144,11 @@ export class OrderedOperationEngine {
             op.op === "insert" || op.op === "delete" || op.op === "rotate",
         ) || (promptNums && promptNums.length >= 2);
 
+      if (hasRotationSteps) {
+        return false;
+      }
       if (hasOperationsToSynthesize) {
-        if (!hasRotationSteps || !existingSteps || existingSteps.length < 2) {
-          return true;
-        }
+        return true;
       }
     }
 
@@ -2166,7 +2186,7 @@ export class OrderedOperationEngine {
       title: `Initial Linked List: ${initialNodes.join(" -> ")}`,
       explanation: `The initial linked list consists of nodes ${initialNodes.join(
         ", ",
-      )} connected sequentially. Goal is to insert new node ${insertVal} between ${predVal} and ${succVal}.`,
+      )} connected sequentially. Goal is to insert new node ${insertVal} between predecessor ${predVal} and successor ${succVal}.`,
       role: "setup",
       operations: [
         {
@@ -2180,8 +2200,8 @@ export class OrderedOperationEngine {
 
     // Step 2: Locate Insertion Point
     steps.push({
-      title: `Locate Insertion Point: Traversal Confirms ${predVal} < ${insertVal} < ${succVal}`,
-      explanation: `Traversing from head locates predecessor node ${predVal} and successor node ${succVal}. New node ${insertVal} must be inserted between them to preserve sorted order.`,
+      title: `Locate Insertion Point: Predecessor ${predVal} and Successor ${succVal}`,
+      explanation: `Traversing from head locates predecessor node ${predVal} and successor node ${succVal} (${predVal} < ${insertVal} < ${succVal}). New node ${insertVal} must be placed between them.`,
       role: "diagnosis",
       operations: [
         {
@@ -2197,10 +2217,32 @@ export class OrderedOperationEngine {
       ],
     });
 
-    // Step 3: Allocate Node & Link to Successor
+    // Step 3: Allocate Node in Memory
     steps.push({
-      title: `Allocate Node ${insertVal} and Link ${insertVal} -> ${succVal}`,
-      explanation: `New node ${insertVal} is allocated in memory. To preserve list continuity without losing the reference to node ${succVal}, node ${insertVal}'s next pointer is set to point to successor node ${succVal} before modifying the predecessor.`,
+      title: `Allocate Node ${insertVal} in Memory`,
+      explanation: `New node ${insertVal} is allocated in memory. Its pointer has not yet been linked into the active chain.`,
+      role: "mechanism",
+      operations: [
+        {
+          type: "create_linked_list",
+          id: "ll-main",
+          label: `Linked List (Node ${insertVal} Allocated)`,
+          elements: [
+            { value: predVal, highlight: "low" },
+            { value: insertVal, highlight: "target" },
+            { value: succVal, highlight: "high" },
+            ...initialNodes
+              .filter((v) => v !== predVal && v !== succVal)
+              .map((v) => ({ value: v })),
+          ],
+        },
+      ],
+    });
+
+    // Step 4: Link to Successor
+    steps.push({
+      title: `Link to Successor: ${insertVal}.next = ${succVal}`,
+      explanation: `To preserve list continuity without losing the reference to node ${succVal}, node ${insertVal}'s next pointer is set to point to successor node ${succVal} before modifying the predecessor.`,
       role: "mechanism",
       operations: [
         {
@@ -2219,7 +2261,7 @@ export class OrderedOperationEngine {
       ],
     });
 
-    // Step 4: Rewire Predecessor -> Final State
+    // Step 5: Rewire Predecessor
     const finalNodes: string[] = [];
     for (const v of initialNodes) {
       finalNodes.push(v);
@@ -2229,8 +2271,26 @@ export class OrderedOperationEngine {
     }
 
     steps.push({
-      title: `Rewire Predecessor: ${predVal} -> ${insertVal} (Insertion Complete)`,
-      explanation: `Predecessor node ${predVal}'s next pointer is redirected to point to node ${insertVal}. All links are intact and the list successfully becomes: ${finalNodes.join(
+      title: `Rewire Predecessor: ${predVal}.next = ${insertVal}`,
+      explanation: `Predecessor node ${predVal}'s next pointer is redirected to point to node ${insertVal}. Both links are established and the list is continuous.`,
+      role: "mechanism",
+      operations: [
+        {
+          type: "create_linked_list",
+          id: "ll-main",
+          label: `Linked List (Predecessor Rewired to ${insertVal})`,
+          elements: finalNodes.map((v) => ({
+            value: v,
+            highlight: v === insertVal ? "inserted" : undefined,
+          })),
+        },
+      ],
+    });
+
+    // Step 6: Verify Final State
+    steps.push({
+      title: `Verify Final State: ${finalNodes.join(" -> ")}`,
+      explanation: `All pointer rewirings are complete and verified. The singly linked list successfully becomes: ${finalNodes.join(
         " -> ",
       )}.`,
       role: "proof",
@@ -2241,7 +2301,7 @@ export class OrderedOperationEngine {
           label: `Linked List (Final State: ${finalNodes.join(" -> ")})`,
           elements: finalNodes.map((v) => ({
             value: v,
-            highlight: v === insertVal ? "found" : undefined,
+            highlight: v === insertVal ? "success" : undefined,
           })),
         },
       ],

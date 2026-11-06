@@ -122,7 +122,9 @@ export class VisualEvidenceValidator {
       model.world?.relationships ||
       Array.from(currentState.relationships.values());
     for (const rel of worldRelationships) {
-      const relDesc = `${rel.source} -> ${rel.target} (${rel.type})`;
+      const relSource = (rel as any).source || (rel as any).sourceEntityId;
+      const relTarget = (rel as any).target || (rel as any).targetEntityId;
+      const relDesc = `${relSource} -> ${relTarget} (${rel.type})`;
       const isMentioned =
         explanationText.toLowerCase().includes(rel.type.toLowerCase()) ||
         (rel.label &&
@@ -133,10 +135,10 @@ export class VisualEvidenceValidator {
         sceneGraph.relationships.values(),
       ).some(
         (r) =>
-          (r.sourceEntityId === rel.source &&
-            r.targetEntityId === rel.target) ||
-          (r.sourceEntityId === rel.target &&
-            r.targetEntityId === rel.source &&
+          (r.sourceEntityId === relSource &&
+            r.targetEntityId === relTarget) ||
+          (r.sourceEntityId === relTarget &&
+            r.targetEntityId === relSource &&
             r.properties?.directed === false),
       );
 
@@ -147,7 +149,7 @@ export class VisualEvidenceValidator {
           semanticFactFound: existsInWorld,
           authoritativeStateVerified: true,
           visualEvidenceFound: existsInVisualScene,
-          supportingEntityIds: [rel.source, rel.target],
+          supportingEntityIds: [relSource, relTarget],
         };
 
         if (!existsInVisualScene) {
@@ -233,9 +235,11 @@ export class VisualEvidenceValidator {
             model.world?.relationships ||
             Array.from(currentState.relationships.values());
           for (const r of rels) {
-            if (!entityIds.has(r.source) || !entityIds.has(r.target)) {
+            const rSrc = (r as any).source || (r as any).sourceEntityId;
+            const rTgt = (r as any).target || (r as any).targetEntityId;
+            if (!entityIds.has(rSrc) || !entityIds.has(rTgt)) {
               passed = false;
-              reason = `Relationship endpoint '${r.source}' or '${r.target}' does not exist in state.`;
+              reason = `Relationship endpoint '${rSrc}' or '${rTgt}' does not exist in state.`;
               break;
             }
           }

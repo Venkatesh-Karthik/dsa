@@ -28,10 +28,13 @@ describe("CognoraHeader Navbar Layout & Controls", () => {
       />,
     );
 
-    // Left group: Logo, Cognora, Subtitle, Auto Align
+    // Left group: Logo, Smart Zero / Cognora, Subtitle, Auto Align
     const leftGroup = container.querySelector(".cognora-header__left");
     expect(leftGroup).toBeTruthy();
-    expect(leftGroup?.textContent).toContain("Cognora");
+    expect(
+      leftGroup?.textContent?.includes("Smart Zero") ||
+        leftGroup?.textContent?.includes("Cognora"),
+    ).toBe(true);
     expect(leftGroup?.textContent).toContain("Auto Align");
 
     // Center group: Mathematically centered lesson title

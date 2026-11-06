@@ -80,9 +80,16 @@ export class ExplanationEngine {
             entA.properties?.highlight !== entB.properties?.highlight &&
             entB.properties?.highlight
           ) {
-            changeDetails.push(
-              `'${entB.label}' highlighted as ${entB.properties.highlight}`,
-            );
+            const hl = entB.properties.highlight;
+            if (hl === "inserted") {
+              changeDetails.push(`'${entB.label}' inserted into structure`);
+            } else if (hl === "success") {
+              changeDetails.push(`'${entB.label}' verified`);
+            } else if (hl === "found") {
+              changeDetails.push(`'${entB.label}' found`);
+            } else {
+              changeDetails.push(`'${entB.label}' highlighted as ${hl}`);
+            }
           }
           if (entA.state !== entB.state && entB.state) {
             changeDetails.push(
@@ -250,6 +257,7 @@ export class ExplanationEngine {
         "Node $1",
       )
       .replace(/\bnode[-_]([a-zA-Z0-9]+)\b/gi, "Node $1")
+      .replace(/\bComponent\s+([a-zA-Z0-9_-]+)\b/gi, "$1")
       .replace(/\bfocusComponent\b/gi, "target element")
       .replace(/\bactiveComponents\b/gi, "active components")
       .replace(/\bActive Components\b/gi, "Components")

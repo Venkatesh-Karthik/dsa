@@ -25,7 +25,11 @@ import React, {
 
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 
-import { applyVisualActions, getExistingDslIds } from "../ai/ai-canvas";
+import {
+  applyVisualActions,
+  getExistingDslIds,
+  clearAIOrLessonElements,
+} from "../ai/ai-canvas";
 import {
   requestTeachingExplanation,
   getMockTeachingResponse,
@@ -1861,22 +1865,44 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       const intentClassification = detectUserIntent(trimmed);
       const tIntent = Math.round(performance.now() - tIntentStart);
 
+      // Check whether this question is an indexical follow-up to the current active lesson
+      const isContextualFollowUp =
+        intentClassification.intent === "follow_up" &&
+        transformationLesson !== null &&
+        Boolean(worldModelRef.current.getState().currentMoment);
+
+      if (!isContextualFollowUp) {
+        // Request Isolation Invariant:
+        // Tear down previous playback controller cleanly
+        if (playbackControllerRef.current) {
+          playbackControllerRef.current.destroy();
+          playbackControllerRef.current = null;
+        }
+        // Disarm previous lesson state so stale lesson visual/callout states do not linger
+        setTransformationLesson(null);
+        transformationLessonRef.current = null;
+        setAuthoritativeModel(null);
+        setInspectedActionExplanation(null);
+        setManualOverlayOffset(null);
+        // Clear lesson-owned canvas elements immediately
+        clearAIOrLessonElements(excalidrawAPI);
+      }
+
       const tReqBuildStart = performance.now();
-      const existingDslIds = getExistingDslIds(excalidrawAPI);
+      const existingDslIds = isContextualFollowUp
+        ? getExistingDslIds(excalidrawAPI)
+        : [];
       const requestContext: TeachingRequestContext = {
         theme: "light",
         existingAIElements: existingDslIds,
-        selectedElementsContext: selectedContext,
+        selectedElementsContext: isContextualFollowUp ? selectedContext : [],
         intent: intentClassification.intent,
       };
       const tReqBuild = Math.round(performance.now() - tReqBuildStart);
 
       const tProviderStart = performance.now();
       let promptToSend = trimmed;
-      if (
-        transformationLesson &&
-        worldModelRef.current.getState().currentMoment
-      ) {
+      if (isContextualFollowUp) {
         const resolvedCtx = ContextEngine.resolveContext(
           intent,
           worldModelRef.current.getState(),

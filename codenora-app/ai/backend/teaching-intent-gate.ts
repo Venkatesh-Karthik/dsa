@@ -68,14 +68,19 @@ export function verifyTeachingPlanIntegrity(
       [key: string]: any;
     };
     steps?: any[];
+    explanation_steps?: any[];
     [key: string]: any;
   },
 ): TeachingPlanIntegrityResult {
-  const stepTexts = Array.isArray(response.steps)
+  const stepsList = Array.isArray(response.steps)
     ? response.steps
-        .map((s: any) => `${s.title || ""} ${s.explanation || ""}`)
-        .join(" ")
-    : "";
+    : Array.isArray(response.explanation_steps)
+    ? response.explanation_steps
+    : [];
+
+  const stepTexts = stepsList
+    .map((s: any) => `${s.title || ""} ${s.explanation || ""}`)
+    .join(" ");
   const transformationTexts = Array.isArray(response.transformations)
     ? response.transformations
         .map((t: any) => `${t.title || ""} ${t.explanation || ""}`)
@@ -84,16 +89,25 @@ export function verifyTeachingPlanIntegrity(
 
   const actionTexts = [
     ...(Array.isArray(response.visual_actions) ? response.visual_actions : []),
-    ...(Array.isArray(response.steps)
-      ? response.steps.flatMap((s: any) => s.visual_actions || [])
-      : []),
+    ...stepsList.flatMap((s: any) => s.visual_actions || s.actions || []),
   ]
-    .map((a: any) => `${a.type || ""} ${a.id || ""}`)
+    .map((a: any) => `${a.type || ""} ${a.id || ""} ${a.entity?.primitiveType || ""}`)
     .join(" ");
+
+  const entityEvidence = Array.isArray(response.entities)
+    ? response.entities
+        .map(
+          (e: any) =>
+            `${e.primitiveType || e.type || ""} ${e.id || ""} ${e.containerId || e.properties?.containerId || ""} ${e.label || ""}`,
+        )
+        .join(" ")
+    : "";
 
   const allTopicEvidence = [
     response.intent?.concept,
     response.topic,
+    response.concept,
+    response.title,
     response.visualLesson?.concept,
     response.visualLesson?.title,
     response.visualLesson?.description,
@@ -101,6 +115,7 @@ export function verifyTeachingPlanIntegrity(
     actionTexts,
     stepTexts,
     transformationTexts,
+    entityEvidence,
   ]
     .filter(Boolean)
     .join(" ")
@@ -109,6 +124,8 @@ export function verifyTeachingPlanIntegrity(
   const rawTopic = (
     response.intent?.concept ||
     response.topic ||
+    response.concept ||
+    response.title ||
     response.visualLesson?.concept ||
     response.visualLesson?.title ||
     allTopicEvidence ||
@@ -136,10 +153,15 @@ export function verifyTeachingPlanIntegrity(
         returnedTopic.includes("link") ||
         returnedTopic.includes("node") ||
         returnedTopic.includes("list");
-      if (!isList) {
+      const isContaminatedByArraySearch =
+        returnedTopic.includes("binary search") ||
+        actionTexts.includes("create_array");
+      if (!isList || isContaminatedByArraySearch) {
         return {
           valid: false,
-          mismatchReason: `User requested Linked List, but AI returned '${rawTopic || returnedTopic}'.`,
+          mismatchReason: isContaminatedByArraySearch
+            ? `User requested Linked List, but AI returned Array or Binary Search structures.`
+            : `User requested Linked List, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: expectedConcept },
           received: { topic: rawTopic || returnedTopic },
         };
@@ -147,7 +169,10 @@ export function verifyTeachingPlanIntegrity(
     } else if (expectedConcept === "avl_tree") {
       const isAvl =
         returnedTopic.includes("avl") ||
-        (returnedTopic.includes("tree") && returnedTopic.includes("balanc"));
+        returnedTopic.includes("rotation") ||
+        (returnedTopic.includes("tree") &&
+          (returnedTopic.includes("balanc") || returnedTopic.includes("rotat"))) ||
+        (returnedTopic.includes("root") && returnedTopic.includes("child"));
       if (!isAvl) {
         return {
           valid: false,
@@ -193,11 +218,29 @@ export function verifyTeachingPlanIntegrity(
       const isBinSearch =
         returnedTopic.includes("binary search") ||
         rawTopic.includes("binary_search") ||
-        (returnedTopic.includes("binary") && returnedTopic.includes("search"));
-      if (!isBinSearch) {
+        (returnedTopic.includes("binary") && returnedTopic.includes("search")) ||
+        (returnedTopic.includes("search") &&
+          (returnedTopic.includes("mid") ||
+            returnedTopic.includes("subarray") ||
+            returnedTopic.includes("range") ||
+            returnedTopic.includes("low") ||
+            returnedTopic.includes("high"))) ||
+        (returnedTopic.includes("mid") &&
+          (returnedTopic.includes("subarray") ||
+            returnedTopic.includes("sorted") ||
+            returnedTopic.includes("halv") ||
+            actionTexts.includes("create_array")));
+      const isContaminatedByList =
+        returnedTopic.includes("linked list") ||
+        returnedTopic.includes("singly") ||
+        returnedTopic.includes("doubly") ||
+        actionTexts.includes("create_linked_list");
+      if (!isBinSearch || isContaminatedByList) {
         return {
           valid: false,
-          mismatchReason: `User requested Binary Search, but AI returned '${rawTopic || returnedTopic}'.`,
+          mismatchReason: isContaminatedByList
+            ? `User requested Binary Search, but AI returned Linked List structures.`
+            : `User requested Binary Search, but AI returned '${rawTopic || returnedTopic}'.`,
           expected: { concept: "binary_search" },
           received: { topic: rawTopic || returnedTopic },
         };

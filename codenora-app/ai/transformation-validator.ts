@@ -754,7 +754,7 @@ export function validateTransformationTimeline(
       moment?.title || ""
     } ${moment?.explanation || ""}`.toLowerCase();
     const isDeletionStep =
-      /(?:delete|eliminat|remov|drop|pop|dequeue|prune|discard|extract|cut)/i.test(
+      /\b(?:delete|deletion|eliminate|elimination|remove|removal|pop|dequeue|prune|discard)\b/i.test(
         stepText,
       );
 
@@ -768,9 +768,9 @@ export function validateTransformationTimeline(
         if (ent.properties?.isTemporary || ent.properties?.isTransient) {
           continue;
         }
-        // Do NOT auto-restore if nextState does not have layout coordinates for it (prevents (100, 100) orphan placement)
+        // Do NOT auto-restore if nextState has layout coordinates computed and explicitly lacks this entId
         const nextLayout = timeline.states[sIdx + 1].layoutState;
-        if (!nextLayout || !nextLayout.has(entId)) {
+        if (nextLayout && nextLayout.size > 0 && !nextLayout.has(entId)) {
           continue;
         }
         nextGraph.entities.set(entId, { ...ent });

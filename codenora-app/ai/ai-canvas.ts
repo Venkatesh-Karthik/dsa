@@ -81,6 +81,28 @@ export function focusOnElements(
 }
 
 /**
+ * Removes AI-generated lesson elements from the active canvas, preserving user drawings.
+ */
+export function clearAIOrLessonElements(
+  excalidrawAPI: ExcalidrawImperativeAPI | null | undefined,
+): void {
+  if (!excalidrawAPI || excalidrawAPI.isDestroyed) {
+    return;
+  }
+  const elements = excalidrawAPI.getSceneElements();
+  const nonAIElements = elements.filter(
+    (el) =>
+      !el.customData?.dslId &&
+      !el.customData?.isAI &&
+      !el.customData?.isSmartZero &&
+      !el.customData?.isCognora,
+  );
+  if (nonAIElements.length !== elements.length) {
+    excalidrawAPI.updateScene({ elements: nonAIElements });
+  }
+}
+
+/**
  * Returns all semantic DSL IDs currently present on the active canvas.
  */
 export function getExistingDslIds(

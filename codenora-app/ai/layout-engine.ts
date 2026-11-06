@@ -1479,12 +1479,24 @@ export function computeSceneGraphLayout(
     !isStrictTree &&
     entityList.length >= 3 &&
     graph.relationships.size >= 2 &&
-    (multiParentNodes >= 1 ||
-      bidirPairCount >= 1 ||
+    (bidirPairCount >= 1 ||
       hasWeightedRel ||
-      graph.relationships.size >= entityList.length);
+      (graph.relationships.size >= entityList.length && bidirPairCount >= 1));
+
+  const isTableTopology =
+    explicitStrategy === "table" ||
+    explicitStrategy === "relational" ||
+    conceptType === "table" ||
+    conceptType === "relational" ||
+    entityList.every(
+      (e) =>
+        e.primitiveType === "Table" ||
+        e.primitiveType === "TableRecord" ||
+        e.primitiveType === "MemoryBlock",
+    );
 
   const isGraph =
+    !isTableTopology &&
     (explicitStrategy === "graph" ||
       explicitStrategy === "network" ||
       explicitStrategy === "radial" ||
@@ -2815,6 +2827,7 @@ export function computeSceneGraphLayout(
   // Check for closed loop / cycle (e.g. Thermodynamic / Metabolic cycle)
   const isLoop =
     explicitStrategy === "cycle" ||
+    conceptType === "cycle" ||
     (activeEntities.length >= 3 &&
       activeEntities.length <= 8 &&
       Array.from(inDegrees.values()).every((d) => d >= 1) &&
@@ -2897,9 +2910,21 @@ export function computeSceneGraphLayout(
     }
     const hasManyBidirEdges = bidirCount >= Math.ceil(n / 2);
 
+    const isPipelineOrDag =
+      explicitStrategy === "dag" ||
+      explicitStrategy === "flow" ||
+      explicitStrategy === "pipeline" ||
+      conceptType === "pipeline" ||
+      conceptType === "ProcessPipeline" ||
+      conceptType === "dag" ||
+      conceptType === "flow" ||
+      (typeof conceptType === "string" &&
+        conceptType.toLowerCase().includes("pipeline"));
+
     // Use network-graph (circular) layout when topology is clearly non-DAG
     const useNetworkLayout =
       (isDense || hasManyBidirEdges) &&
+      !isPipelineOrDag &&
       // Don't override explicit pipeline/sequence/swimlane strategies
       explicitStrategy !== "pipeline" &&
       explicitStrategy !== "sequence" &&
