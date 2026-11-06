@@ -384,37 +384,82 @@ export const DsaDomainModule: DomainKnowledgeModule = {
     }
 
     if (metrics.length === 0) {
-      const rootOrHead = activeEntities.find(
-        (e: any) =>
-          e.semanticRole === "root" ||
-          e.semanticRole === "head" ||
-          e.type === "TreeNode",
+      // Check for Dijkstra / Graph with Distance Table
+      const distTableEnt: any = graphEntities.find(
+        (e: any) => e.id === "dist-table" || e.semanticRole === "table",
       );
-      const pivotOrTarget = activeEntities.find(
+      const graphNodes = graphEntities.filter(
         (e: any) =>
-          e.semanticRole === "pivot" ||
-          e.semanticRole === "target" ||
-          e.semanticRole === "active",
+          e.primitiveType === "GraphNode" ||
+          e.semanticRole === "node" ||
+          e.semanticRole === "source" ||
+          e.semanticRole === "destination",
       );
 
-      if (rootOrHead) {
+      if (distTableEnt && graphNodes.length > 0) {
+        const rows: any[][] = distTableEnt.properties?.rows || [];
+        const activeRowIdx = distTableEnt.properties?.highlightRowIndex ?? 0;
+        const activeRow = rows[activeRowIdx] || rows[0];
+        const visitedCount = rows.filter((r) => r[3] === "VISITED" || r[2] === "Finalized").length;
+        
         metrics.push({
-          label: rootOrHead.semanticRole === "root" ? "Root Node" : "Head",
-          value: String(rootOrHead.value ?? rootOrHead.label ?? rootOrHead.id),
-        });
-      }
-      if (pivotOrTarget) {
-        metrics.push({
-          label:
-            pivotOrTarget.semanticRole === "pivot" ? "Pivot Node" : "Target",
-          value: String(
-            pivotOrTarget.value ?? pivotOrTarget.label ?? pivotOrTarget.id,
-          ),
+          label: "Current Vertex",
+          value: activeRow ? `${activeRow[0]}` : "A",
           badgeColor: "#2563eb",
         });
+        metrics.push({
+          label: "Shortest Distance",
+          value: activeRow ? `${activeRow[1]}` : "0",
+        });
+        metrics.push({
+          label: "Predecessor",
+          value: activeRow && activeRow[2] ? String(activeRow[2]) : "—",
+        });
+        metrics.push({
+          label: "Visited Vertices",
+          value: `${visitedCount} of ${graphNodes.length}`,
+        });
+
+        // Add distance table rows to inspector properties
+        for (const r of rows) {
+          properties.push({
+            label: `Node ${r[0]}`,
+            value: `Dist: ${r[1]} | Prev: ${r[2] || "—"} | ${r[3] || "UNVISITED"}`,
+          });
+        }
+      } else {
+        const rootOrHead = activeEntities.find(
+          (e: any) =>
+            e.semanticRole === "root" ||
+            e.semanticRole === "head" ||
+            e.type === "TreeNode",
+        );
+        const pivotOrTarget = activeEntities.find(
+          (e: any) =>
+            e.semanticRole === "pivot" ||
+            e.semanticRole === "target" ||
+            e.semanticRole === "active",
+        );
+
+        if (rootOrHead) {
+          metrics.push({
+            label: rootOrHead.semanticRole === "root" ? "Root Node" : "Head",
+            value: String(rootOrHead.value ?? rootOrHead.label ?? rootOrHead.id),
+          });
+        }
+        if (pivotOrTarget) {
+          metrics.push({
+            label:
+              pivotOrTarget.semanticRole === "pivot" ? "Pivot Node" : "Target",
+            value: String(
+              pivotOrTarget.value ?? pivotOrTarget.label ?? pivotOrTarget.id,
+            ),
+            badgeColor: "#2563eb",
+          });
+        }
+        metrics.push({ label: "Total Entities", value: totalCount });
+        metrics.push({ label: "Active Elements", value: activeEntities.length });
       }
-      metrics.push({ label: "Total Entities", value: totalCount });
-      metrics.push({ label: "Active Elements", value: activeEntities.length });
     }
 
     const stateIdx = state?.stateIndex ?? state?.version ?? 0;

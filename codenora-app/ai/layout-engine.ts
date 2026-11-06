@@ -456,37 +456,45 @@ export function computeGraphLayout(
     };
   }
 
-  if (n === 2) {
-    const gap = 200;
-    positions.set(nodes[0].id, { x: origin.x, y: origin.y });
-    positions.set(nodes[1].id, { x: origin.x + nodeDiameter + gap, y: origin.y });
-    return {
-      positions,
-      bounds: {
-        x: origin.x,
-        y: origin.y,
-        width: nodeDiameter * 2 + gap,
-        height: nodeDiameter,
-      },
-    };
-  }
-
-  // 1. Build Adjacency & Degree structures
+  // 1. Build Adjacency & Degree structures with tolerant ID matching
   const inDegree = new Map<string, number>();
   const outDegree = new Map<string, number>();
   const adj = new Map<string, string[]>(); // directed
   const undirectedAdj = new Map<string, string[]>(); // undirected for level assignment
 
+  const nodeById = new Map<string, string>();
   for (const node of nodes) {
     inDegree.set(node.id, 0);
     outDegree.set(node.id, 0);
     adj.set(node.id, []);
     undirectedAdj.set(node.id, []);
+
+    nodeById.set(node.id, node.id);
+    nodeById.set(node.id.toLowerCase(), node.id);
+    const stripped = node.id.replace(/^node-/, "");
+    nodeById.set(stripped, node.id);
+    nodeById.set(stripped.toLowerCase(), node.id);
+    if (node.label) {
+      nodeById.set(node.label, node.id);
+      nodeById.set(node.label.toLowerCase(), node.id);
+    }
   }
 
+  const resolveNodeId = (rawId: string | undefined): string | undefined => {
+    if (!rawId) return undefined;
+    return (
+      nodeById.get(rawId) ||
+      nodeById.get(rawId.toLowerCase()) ||
+      nodeById.get(rawId.replace(/^node-/, "")) ||
+      nodeById.get(rawId.replace(/^node-/, "").toLowerCase())
+    );
+  };
+
   for (const edge of edges) {
-    const src = edge.from || (edge as any).source;
-    const tgt = edge.to || (edge as any).target;
+    const rawSrc = edge.from || (edge as any).source;
+    const rawTgt = edge.to || (edge as any).target;
+    const src = resolveNodeId(rawSrc);
+    const tgt = resolveNodeId(rawTgt);
     if (src && tgt && inDegree.has(tgt) && outDegree.has(src)) {
       inDegree.set(tgt, (inDegree.get(tgt) || 0) + 1);
       outDegree.set(src, (outDegree.get(src) || 0) + 1);
@@ -497,8 +505,9 @@ export function computeGraphLayout(
   }
 
   // 2. Identify Root / Source Node(s)
+  const resolvedFocal = resolveNodeId(focalNodeId);
   let startNodeId: string | undefined =
-    focalNodeId && inDegree.has(focalNodeId) ? focalNodeId : undefined;
+    resolvedFocal && inDegree.has(resolvedFocal) ? resolvedFocal : undefined;
 
   if (!startNodeId) {
     let minIn = Infinity;
@@ -683,6 +692,8 @@ export function computeGraphLayout(
 
   // 6. Deterministic Collision Detection & Force Relaxation Pass
   const minDistance = nodeDiameter + 40; // 100px center-to-center minimum
+  const idealEdgeLength = 190;
+  const edgeSpringK = 0.035;
   const posArray = Array.from(positions.entries()).map(([id, p]) => ({
     id,
     x: p.x,
@@ -691,6 +702,8 @@ export function computeGraphLayout(
 
   for (let iter = 0; iter < 20; iter++) {
     let moved = false;
+
+    // Node-Node Repulsion / Overlap Prevention
     for (let i = 0; i < posArray.length; i++) {
       for (let j = i + 1; j < posArray.length; j++) {
         const pA = posArray[i];
@@ -701,12 +714,19 @@ export function computeGraphLayout(
 
         if (dist < minDistance && dist > 0.001) {
           const overlap = (minDistance - dist) / 2;
-          const nx = dx / dist;
-          const ny = dy / dist;
-          pA.x -= nx * overlap;
-          pA.y -= ny * overlap;
-          pB.x += nx * overlap;
-          pB.y += ny * overlap;
+          // If nodes are at approximately the same level, resolve purely along X to preserve horizontal tier alignment
+          if (Math.abs(dy) < 5) {
+            const dirX = dx >= 0 ? 1 : -1;
+            pA.x -= dirX * overlap;
+            pB.x += dirX * overlap;
+          } else {
+            const nx = dx / dist;
+            const ny = dy / dist;
+            pA.x -= nx * overlap;
+            pA.y -= ny * overlap;
+            pB.x += nx * overlap;
+            pB.y += ny * overlap;
+          }
           moved = true;
         } else if (dist <= 0.001) {
           pB.x += minDistance / 2;
@@ -715,6 +735,32 @@ export function computeGraphLayout(
         }
       }
     }
+
+    // Edge Spring Attraction: Pull connected nodes towards ideal distance horizontally while preserving level tiers
+    for (const [srcId, targets] of adj.entries()) {
+      const pSrc = posArray.find((p) => p.id === srcId);
+      if (!pSrc) continue;
+      for (const tgtId of targets) {
+        const pTgt = posArray.find((p) => p.id === tgtId);
+        if (!pTgt) continue;
+        const dx = pTgt.x - pSrc.x;
+        const dy = pTgt.y - pSrc.y;
+        const dist = Math.hypot(dx, dy);
+        const isSameLevel = Math.abs(pTgt.y - pSrc.y) < 5;
+        const targetLen = isSameLevel ? 220 : idealEdgeLength;
+        if (dist > 0.001) {
+          const force = (dist - targetLen) * edgeSpringK;
+          if (isSameLevel && dist <= 200 && force < 0) {
+            continue;
+          }
+          const fx = (dx / dist) * force;
+          pSrc.x += fx;
+          pTgt.x -= fx;
+          moved = true;
+        }
+      }
+    }
+
     if (!moved) break;
   }
 
@@ -2376,10 +2422,15 @@ export function computeSceneGraphLayout(
     let minY = Infinity;
     let maxY = -Infinity;
 
+    // Graph Layout Persistence: preserve previously assigned node positions ONLY if all current graph nodes were already placed
+    const canReusePreviousLayout =
+      previousLayout !== undefined &&
+      graphNodes.length > 0 &&
+      graphNodes.every((n) => previousLayout.has(n.id));
+
     for (const node of graphNodes) {
-      // Graph Layout Persistence: preserve previously assigned node positions
       const pos =
-        previousLayout?.get(node.id) ??
+        (canReusePreviousLayout ? previousLayout.get(node.id) : undefined) ??
         rawResult.positions.get(node.id) ??
         origin;
       positions.set(node.id, pos);
@@ -2402,11 +2453,28 @@ export function computeSceneGraphLayout(
             y: targetPos.y - 8,
           });
         } else {
-          const pos = previousLayout?.get(entity.id) ?? {
-            x: minX === Infinity ? origin.x : minX,
-            y: (maxY === -Infinity ? origin.y : maxY) + 40,
-          };
-          positions.set(entity.id, pos);
+          // If entity is a table (e.g. dist-table, distance table), position side-by-side alongside the graph
+          const isTable =
+            entity.primitiveType === "Table" ||
+            entity.primitiveType === "table" ||
+            entity.id.includes("table");
+
+          if (isTable) {
+            const tableX = (maxX === -Infinity ? origin.x : maxX) + 80;
+            const tableY = minY === Infinity ? origin.y : minY;
+            const pos =
+              (canReusePreviousLayout ? previousLayout?.get(entity.id) : undefined) ?? {
+                x: tableX,
+                y: tableY,
+              };
+            positions.set(entity.id, pos);
+          } else {
+            const pos = previousLayout?.get(entity.id) ?? {
+              x: minX === Infinity ? origin.x : minX,
+              y: (maxY === -Infinity ? origin.y : maxY) + 40,
+            };
+            positions.set(entity.id, pos);
+          }
         }
       }
     }

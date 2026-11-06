@@ -119,16 +119,16 @@ export class OrderedOperationEngine {
           ),
         );
       const promptNums = prompt.match(/\b\d+\b/g);
-      const expectedOperations = Math.max(
-        parsedOperations.length,
-        promptNums ? promptNums.length : 0,
-      );
-      if (
-        !hasRotationSteps ||
-        !existingSteps ||
-        existingSteps.length < Math.max(expectedOperations, 5)
-      ) {
-        return true;
+      const hasOperationsToSynthesize =
+        parsedOperations.some(
+          (op) =>
+            op.op === "insert" || op.op === "delete" || op.op === "rotate",
+        ) || (promptNums && promptNums.length >= 2);
+
+      if (hasOperationsToSynthesize) {
+        if (!hasRotationSteps || !existingSteps || existingSteps.length < 2) {
+          return true;
+        }
       }
     }
 
@@ -559,6 +559,9 @@ export class OrderedOperationEngine {
     operations: ParsedOperation[],
     prompt: string = "",
   ): RawProposalStep[] {
+    if (!operations || operations.length === 0) {
+      return [];
+    }
     const steps: RawProposalStep[] = [];
     const corpus = `${concept} ${prompt}`.toLowerCase();
     const isAVL = corpus.includes("avl") || corpus.includes("balance");
@@ -1162,40 +1165,41 @@ export class OrderedOperationEngine {
     prompt?: string,
   ): RawProposalStep[] {
     const steps: RawProposalStep[] = [];
-    let vertices = ["A", "B", "C", "D", "E"];
+    // Canonical Dijkstra graph with 6 vertices: A (source) through Z (destination)
+    let vertices = ["A", "B", "C", "D", "E", "Z"];
     let startVertex = "A";
-    let targetVertex: string | undefined;
+    let targetVertex: string | undefined = "Z";
 
     let graphEdges = [
       { from: "A", to: "B", weight: 4 },
       { from: "A", to: "C", weight: 2 },
-      { from: "B", to: "C", weight: 1 },
+      { from: "C", to: "B", weight: 1 },
       { from: "B", to: "D", weight: 5 },
       { from: "C", to: "D", weight: 8 },
       { from: "C", to: "E", weight: 10 },
       { from: "D", to: "E", weight: 2 },
+      { from: "D", to: "Z", weight: 6 },
+      { from: "E", to: "Z", weight: 2 },
     ];
 
     if (prompt) {
+      // Robust regex matching A->B(4), A-B(4), A->B: 4, A-B=4, (A, B, 4), A to B weight 4
       const edgeRegex =
-        /([A-Za-z0-9_-]+)\s*(->|→|-)\s*([A-Za-z0-9_-]+)\s*\((\d+)\)/g;
+        /([A-Za-z0-9_-]+)\s*(?:->|→|-|to)\s*([A-Za-z0-9_-]+)(?:\s*\((\d+)\)|(?::|=|\s+weight\s+)\s*(\d+)|\s*,\s*(\d+))/gi;
       const edgeMatches = [...prompt.matchAll(edgeRegex)];
-      if (edgeMatches.length > 0) {
+      if (edgeMatches.length >= 2) {
         graphEdges = [];
         const vertexSet = new Set<string>();
         for (const m of edgeMatches) {
           const u = m[1].toUpperCase();
-          const sep = m[2];
-          const v = m[3].toUpperCase();
-          const w = Number(m[4]);
+          const v = m[2].toUpperCase();
+          const w = Number(m[3] || m[4] || m[5] || 1);
           graphEdges.push({ from: u, to: v, weight: w });
-          if (sep === "-") {
-            graphEdges.push({ from: v, to: u, weight: w });
-          }
           vertexSet.add(u);
           vertexSet.add(v);
         }
         vertices = Array.from(vertexSet).sort();
+        targetVertex = vertices.includes("Z") ? "Z" : vertices[vertices.length - 1];
       }
       const stMatch = prompt.match(
         /\b(?:start|starting|from)\s+(?:at\s+|from\s+)?([A-Za-z0-9_-]+)/i,
@@ -1224,10 +1228,14 @@ export class OrderedOperationEngine {
     ): any[] => {
       const nodes = vertices.map((v) => ({
         id: `node-${v}`,
-        label: `${v} (${dist[v] === Infinity ? "inf" : dist[v]})`,
+        label: `${v} (${dist[v] === Infinity ? "∞" : dist[v]})`,
         value: dist[v],
         highlight:
-          v === activeNode ? "active" : visited.has(v) ? "success" : undefined,
+          v === activeNode
+            ? "active"
+            : visited.has(v)
+            ? "success"
+            : undefined,
       }));
 
       const edges = graphEdges.map((e) => ({
@@ -1242,11 +1250,12 @@ export class OrderedOperationEngine {
             : undefined,
       }));
 
-      // Supporting distance table
+      // Consolidated Authoritative Distance Table with exact required schema
       const rows = vertices.map((v) => [
         v,
-        dist[v] === Infinity ? "Infinity" : String(dist[v]),
-        visited.has(v) ? "Finalized" : "Tentative",
+        dist[v] === Infinity ? "∞" : String(dist[v]),
+        predecessor[v] || "—",
+        v === activeNode ? "VISITING" : visited.has(v) ? "VISITED" : "UNVISITED",
       ]);
 
       return [
@@ -1255,13 +1264,14 @@ export class OrderedOperationEngine {
           type: "create_table",
           id: "dist-table",
           tableName: "Distance Table",
-          headers: ["Vertex", "Shortest Distance", "Status"],
+          headers: ["Node", "Distance", "Previous", "Status"],
           rows,
+          highlightRowIndex: activeNode ? vertices.indexOf(activeNode) : undefined,
         },
       ];
     };
 
-    // Step 0: True unrelaxed baseline — all distances = Infinity
+    // Step 0: Baseline state — all distances = Infinity, unvisited, predecessor empty
     const baselineNodes = vertices.map((v) => ({
       id: `node-${v}`,
       label: `${v} (∞)`,
@@ -1275,10 +1285,10 @@ export class OrderedOperationEngine {
       label: String(e.weight),
       weight: e.weight,
     }));
-    const baselineRows = vertices.map((v) => [v, "∞", "Unvisited"]);
+    const baselineRows = vertices.map((v) => [v, "∞", "—", "UNVISITED"]);
     steps.push({
       title: `Dijkstra Baseline — Graph with ${vertices.length} Vertices, ${graphEdges.length} Edges`,
-      explanation: `Initial graph snapshot before Dijkstra begins. All vertex distances are ∞ (unrelaxed). No vertex has been visited. Source is ${startVertex}.`,
+      explanation: `Initial graph snapshot before Dijkstra begins. All vertex tentative distances are ∞. No vertex has been visited. Source vertex is ${startVertex}.`,
       role: "setup",
       isBaseline: true,
       operations: [
@@ -1287,25 +1297,26 @@ export class OrderedOperationEngine {
           type: "create_table",
           id: "dist-table",
           tableName: "Distance Table",
-          headers: ["Vertex", "Shortest Distance", "Status"],
+          headers: ["Node", "Distance", "Previous", "Status"],
           rows: baselineRows,
+          highlightRowIndex: 0,
         },
       ],
-      calculations: `All dist[v] = ∞, visited = {}`,
+      calculations: `All dist[v] = ∞, visited = {}, PQ = {}`,
     });
 
-    // Step 1: Initialization — set source distance to 0
+    // Step 1: Initialization — set source distance to 0 and mark in priority queue
     steps.push({
       title: `Initialize Dijkstra — Set dist[${startVertex}] = 0`,
-      explanation: `Set dist[${startVertex}] = 0 (source vertex). All other vertices remain at ∞. Priority queue initialized with (${startVertex}, 0). The algorithm will always extract the vertex with minimum tentative distance.`,
+      explanation: `Set dist[${startVertex}] = 0 (source vertex). All other vertices remain at ∞. Priority queue initialized with (${startVertex}, 0). The algorithm will always greedily extract the unvisited vertex with minimum tentative distance.`,
       role: "setup",
       operations: emitGraphAndTable(startVertex),
       calculations: `dist[${startVertex}] = 0, dist[others] = ∞, PQ = {(${startVertex}, 0)}`,
     });
 
-    // Progressive relaxation simulation
+    // Progressive Dijkstra execution loop
     while (visited.size < vertices.length) {
-      // Find unvisited min
+      // Find unvisited vertex with smallest tentative distance
       let minV: string | undefined;
       let minD = Infinity;
       for (const v of vertices) {
@@ -1321,49 +1332,58 @@ export class OrderedOperationEngine {
 
       visited.add(minV);
 
+      const isTarget = targetVertex && minV === targetVertex;
+
       steps.push({
-        title: `Extract Minimum Distance Vertex ${minV} (dist = ${minD})`,
-        explanation: `Vertex ${minV} has minimum tentative distance (${minD}). Its shortest path from ${startVertex} is permanently finalized.`,
+        title: isTarget
+          ? `Visit ${minV}: Destination Target Reached`
+          : `Extract Minimum Distance Vertex ${minV} (dist = ${minD})`,
+        explanation: isTarget
+          ? `Node ${minV} (distance ${minD}) is extracted from the priority queue and marked VISITED. The destination target has been reached with guaranteed optimal shortest path.`
+          : `Vertex ${minV} has minimum tentative distance (${minD}). It is extracted from the priority queue and marked VISITED. Its shortest path from ${startVertex} is permanently finalized.`,
         role: "diagnosis",
         operations: emitGraphAndTable(minV),
+        calculations: `dist[${minV}] = ${minD} (finalized), previous = ${predecessor[minV] || "None"}, visited = {${Array.from(visited).join(", ")}}`,
       });
 
-      // Relax outgoing edges
+      // Relax outgoing edges from minV to unvisited neighbors
       const outgoing = graphEdges.filter(
         (e) => e.from === minV && !visited.has(e.to),
       );
       for (const edge of outgoing) {
-        const newDist = dist[minV] + edge.weight;
-        if (newDist < dist[edge.to]) {
-          const oldDist = dist[edge.to];
-          dist[edge.to] = newDist;
+        const candidateDist = dist[minV] + edge.weight;
+        const currentDist = dist[edge.to];
+        if (candidateDist < currentDist) {
+          dist[edge.to] = candidateDist;
           predecessor[edge.to] = minV;
 
           steps.push({
-            title: `Relax Edge (${edge.from} -> ${edge.to}, w = ${edge.weight})`,
-            explanation: `Alternative path to ${edge.to} found via ${
-              edge.from
-            }: ${dist[minV]} + ${edge.weight} = ${newDist} < ${
-              oldDist === Infinity ? "inf" : oldDist
-            }. Updated distance in table.`,
+            title: `Relax Edge (${edge.from} → ${edge.to}, weight = ${edge.weight})`,
+            explanation: `Examine edge ${edge.from} → ${edge.to} (weight ${edge.weight}). Alternative path found via ${edge.from}: ${dist[minV]} + ${edge.weight} = ${candidateDist} < ${
+              currentDist === Infinity ? "∞" : currentDist
+            }. Relax edge: update dist[${edge.to}] = ${candidateDist} and predecessor = ${edge.from}.`,
             role: "mechanism",
             operations: emitGraphAndTable(edge.to, edge),
-            calculations: `dist[${edge.to}] updated: ${
-              oldDist === Infinity ? "inf" : oldDist
-            } -> ${newDist}`,
+            calculations: `dist[${edge.to}] = min(${currentDist === Infinity ? "∞" : currentDist}, ${dist[minV]} + ${edge.weight}) = ${candidateDist}`,
           });
         }
+      }
+
+      // Early stop if user explicitly targeted this vertex and no further nodes needed
+      if (isTarget && targetVertex === minV && visited.size >= vertices.length) {
+        break;
       }
     }
 
     steps.push({
       title: `Dijkstra Shortest Paths Finalized`,
-      explanation: `All reachable vertices finalized. Shortest distance table and spanning paths completely established.`,
+      explanation: `All reachable vertices finalized. Shortest distance table and spanning paths completely established. Every visited vertex is locked with its optimal predecessor.`,
       role: "proof",
       operations: emitGraphAndTable(),
+      calculations: `Final Distances: ${vertices.map((v) => `${v}:${dist[v] === Infinity ? "∞" : dist[v]}`).join(", ")}`,
     });
 
-    // Path reconstruction if a destination target was specified
+    // Path reconstruction if a destination target was specified and reachable
     if (
       targetVertex &&
       targetVertex !== startVertex &&
@@ -1379,14 +1399,12 @@ export class OrderedOperationEngine {
       if (path.length > 1 && path[0] === startVertex) {
         steps.push({
           title: `Reconstruct Shortest Path from ${startVertex} to ${targetVertex}`,
-          explanation: `Backtracking predecessors from ${targetVertex} to source ${startVertex}: final optimal path is ${path.join(
+          explanation: `Backtracking predecessors from destination ${targetVertex} to source ${startVertex}: optimal path is ${path.join(
             " → ",
-          )} with total path distance ${dist[targetVertex]}.`,
+          )} with total shortest path distance ${dist[targetVertex]}.`,
           role: "proof",
           operations: emitGraphAndTable(targetVertex),
-          calculations: `Shortest Path: ${path.join(" → ")} (Distance = ${
-            dist[targetVertex]
-          })`,
+          calculations: `Shortest Path: ${path.join(" → ")} (Distance = ${dist[targetVertex]})`,
         });
       }
     }

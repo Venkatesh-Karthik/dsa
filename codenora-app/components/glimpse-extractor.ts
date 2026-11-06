@@ -263,8 +263,8 @@ export function estimateGlimpseDimensions(
   // padding-top (10px) + indicator/title (titleLines * 18px) + gap (4px) +
   // glimpse text (glimpseLines * 16px) + affordance link (16px) + padding-bottom (8px)
   const estHeight = Math.min(
-    108,
-    Math.max(64, 18 + titleLines * 18 + 4 + glimpseLines * 16 + 16),
+    115,
+    Math.max(68, 18 + titleLines * 18 + 4 + glimpseLines * 16 + 16),
   );
 
   return {

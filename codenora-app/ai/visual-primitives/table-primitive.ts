@@ -546,8 +546,13 @@ export function updateTablePrimitive(
       id: entity.id,
       x: pos?.x ?? 0,
       y: pos?.y ?? 0,
-      tableName: (entity.properties?.tableName as string) || entity.label,
-      columns: entity.properties?.columns as any,
+      tableName:
+        (entity.properties?.tableName as string) ||
+        (entity.properties?.title as string) ||
+        entity.label,
+      columns:
+        (entity.properties?.columns as any) ||
+        (entity.properties?.headers as any),
       rows: entity.properties?.rows as any,
       highlightRowIndex: entity.properties?.highlightRowIndex as
         | number

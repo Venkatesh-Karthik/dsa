@@ -467,7 +467,9 @@ export function createVisualPrimitive(
       break;
     }
 
-    case "Table": {
+    case "Table":
+    case "TablePrimitive":
+    case "table": {
       const rawTableName =
         (entity.properties?.tableName as string | undefined) ||
         (entity.label && !entity.label.startsWith("Component ")
@@ -923,7 +925,12 @@ export function updateVisualPrimitive(
   }
 
   // If Table, delegate to updateTablePrimitive for coherent multi-element update
-  if (entity.primitiveType === "Table") {
+  if (
+    entity.primitiveType === "Table" ||
+    entity.primitiveType === "TablePrimitive" ||
+    entity.primitiveType === "table" ||
+    entity.id.includes("table")
+  ) {
     const tableName =
       (entity.properties?.tableName as string | undefined) ||
       (entity.label && !entity.label.startsWith("Component ")

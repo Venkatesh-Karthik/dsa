@@ -1905,13 +1905,16 @@ export class UniversalConceptIntelligenceEngine {
       console.log(
         `[COGNORA][ORDERED_ENGINE] Un-collapsing plan: synthesizing ${understanding.parsedOperations.length} ordered operations for ${understanding.concept}.`,
       );
-      rawSteps = OrderedOperationEngine.synthesizeOrderedSteps(
+      const synthesized = OrderedOperationEngine.synthesizeOrderedSteps(
         understanding.concept,
         understanding.parsedOperations,
         understanding.inputs,
         prompt,
       );
-      wasSynthesized = true;
+      if (synthesized && synthesized.length > 0) {
+        rawSteps = synthesized;
+        wasSynthesized = true;
+      }
     }
 
     // Baseline World Isolation: if the synthesized lesson has an explicit isBaseline Step 0,

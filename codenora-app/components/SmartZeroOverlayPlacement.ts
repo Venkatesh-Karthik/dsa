@@ -551,13 +551,16 @@ export function computeIntelligentOverlayPosition(
       ? getRectOverlapArea(candRect, uiObstacles.zoomControls)
       : 0;
 
+    const bottomOverlap = Math.max(0, candTop + cardH - (containerH - 145));
+
     const totalUIOverlap =
       navOverlap +
       inspOverlap +
       compOverlap +
       playbackOverlap +
       toolOverlap +
-      zoomOverlap;
+      zoomOverlap +
+      (bottomOverlap > 0 ? bottomOverlap * 10 : 0);
 
     // Check Protected Scene Elements Overlap
     let totalElementOverlap = 0;

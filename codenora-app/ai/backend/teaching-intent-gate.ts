@@ -82,16 +82,39 @@ export function verifyTeachingPlanIntegrity(
         .join(" ")
     : "";
 
+  const actionTexts = [
+    ...(Array.isArray(response.visual_actions) ? response.visual_actions : []),
+    ...(Array.isArray(response.steps)
+      ? response.steps.flatMap((s: any) => s.visual_actions || [])
+      : []),
+  ]
+    .map((a: any) => `${a.type || ""} ${a.id || ""}`)
+    .join(" ");
+
+  const allTopicEvidence = [
+    response.intent?.concept,
+    response.topic,
+    response.visualLesson?.concept,
+    response.visualLesson?.title,
+    response.visualLesson?.description,
+    response.message,
+    actionTexts,
+    stepTexts,
+    transformationTexts,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
   const rawTopic = (
     response.intent?.concept ||
     response.topic ||
     response.visualLesson?.concept ||
     response.visualLesson?.title ||
-    stepTexts ||
-    transformationTexts ||
+    allTopicEvidence ||
     ""
   ).toLowerCase();
-  const returnedTopic = rawTopic.replace(/[_-]+/g, " ");
+  const returnedTopic = allTopicEvidence.replace(/[_-]+/g, " ");
 
   const returnedVariant = (
     response.intent?.variant ||

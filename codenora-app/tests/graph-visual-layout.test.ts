@@ -432,4 +432,144 @@ describe("COGNORA VISUAL LAYOUT — GRAPH COMPOSITION ARCHITECTURE", () => {
       }
     });
   });
+
+  // =========================================================================
+  // 7. DIJKSTRA 6-VERTEX CANONICAL GRAPH & STATE SYNCHRONIZATION
+  // =========================================================================
+  describe("7. Dijkstra 6-Vertex Canonical Graph & State Synchronization", () => {
+    it("lays out canonical 6 vertices (A, B, C, D, E, Z) as a unified topology without stranded nodes", () => {
+      const graph = createEmptySceneGraph({
+        conceptType: "network",
+        layoutStrategy: "graph",
+      });
+
+      const nodeIds = ["A", "B", "C", "D", "E", "Z"];
+      for (const id of nodeIds) {
+        addEntity(graph, {
+          id: `node-${id}`,
+          primitiveType: "GraphNode",
+          label: id,
+          value: id,
+        });
+      }
+
+      // Canonical weighted edges matching Dijkstra lesson
+      const edges = [
+        { from: "A", to: "B", w: 4 },
+        { from: "A", to: "C", w: 2 },
+        { from: "C", to: "B", w: 1 },
+        { from: "B", to: "D", w: 5 },
+        { from: "C", to: "D", w: 8 },
+        { from: "C", to: "E", w: 10 },
+        { from: "D", to: "E", w: 2 },
+        { from: "D", to: "Z", w: 6 },
+        { from: "E", to: "Z", w: 2 },
+      ];
+
+      for (const e of edges) {
+        addRelationship(graph, {
+          id: `e-${e.from}-${e.to}`,
+          type: "connects",
+          sourceEntityId: `node-${e.from}`,
+          targetEntityId: `node-${e.to}`,
+          label: String(e.w),
+          properties: { weight: e.w },
+        });
+      }
+
+      // Add supporting distance table alongside graph
+      addEntity(graph, {
+        id: "dist-table",
+        primitiveType: "Table",
+        label: "Distance Table",
+        properties: {
+          tableName: "Distance Table",
+          headers: ["Node", "Distance", "Previous", "Status"],
+          rows: [
+            ["A", "0", "-", "VISITED"],
+            ["B", "3", "C", "VISITED"],
+            ["C", "2", "A", "VISITED"],
+            ["D", "8", "B", "VISITED"],
+            ["E", "10", "D", "VISITED"],
+            ["Z", "12", "E", "VISITED"],
+          ],
+        },
+      });
+
+      const layout = computeSceneGraphLayout(graph, { x: 100, y: 100 });
+
+      const posA = layout.positions.get("node-A")!;
+      const posB = layout.positions.get("node-B")!;
+      const posC = layout.positions.get("node-C")!;
+      const posD = layout.positions.get("node-D")!;
+      const posE = layout.positions.get("node-E")!;
+      const posZ = layout.positions.get("node-Z")!;
+      const posTable = layout.positions.get("dist-table")!;
+
+      expect(posA).toBeDefined();
+      expect(posB).toBeDefined();
+      expect(posC).toBeDefined();
+      expect(posD).toBeDefined();
+      expect(posE).toBeDefined();
+      expect(posZ).toBeDefined();
+      expect(posTable).toBeDefined();
+
+      // Invariant 1: Source node A is at top level
+      expect(posB.y).toBeGreaterThan(posA.y);
+      expect(posC.y).toBeGreaterThan(posA.y);
+
+      // Invariant 2: Destination node Z is at lowest level
+      expect(posZ.y).toBeGreaterThan(posD.y);
+      expect(posZ.y).toBeGreaterThan(posE.y);
+
+      // Invariant 3: Node A is NOT isolated/stranded far from B & C
+      const distAB = Math.hypot(posB.x - posA.x, posB.y - posA.y);
+      const distBD = Math.hypot(posD.x - posB.x, posD.y - posB.y);
+      expect(distAB).toBeLessThan(350); // Well within comfortable visualization bounds
+      expect(distAB).toBeGreaterThan(80);
+      expect(Math.abs(distAB - distBD)).toBeLessThan(180); // Balanced edge lengths
+
+      // Invariant 4: No pairwise node overlaps
+      const allNodes = [posA, posB, posC, posD, posE, posZ];
+      for (let i = 0; i < allNodes.length; i++) {
+        for (let j = i + 1; j < allNodes.length; j++) {
+          const d = Math.hypot(allNodes[i].x - allNodes[j].x, allNodes[i].y - allNodes[j].y);
+          expect(d).toBeGreaterThanOrEqual(90);
+        }
+      }
+
+      // Invariant 5: Table is positioned cleanly alongside the graph to the right
+      const graphMaxX = Math.max(...allNodes.map((p) => p.x));
+      expect(posTable.x).toBeGreaterThanOrEqual(graphMaxX + 50);
+    });
+
+    it("resolves edge endpoints tolerantly whether prefixed with 'node-' or bare letter IDs", () => {
+      const graph = createEmptySceneGraph({
+        conceptType: "network",
+        layoutStrategy: "graph",
+      });
+
+      // Nodes have id 'node-X'
+      addEntity(graph, { id: "node-A", primitiveType: "GraphNode", label: "A" });
+      addEntity(graph, { id: "node-B", primitiveType: "GraphNode", label: "B" });
+
+      // Edge has source 'A' and target 'B' (bare letters)
+      addRelationship(graph, {
+        id: "e-A-B",
+        sourceEntityId: "A",
+        targetEntityId: "B",
+        type: "connects",
+        label: "4",
+      });
+
+      const layout = computeSceneGraphLayout(graph, { x: 100, y: 100 });
+      const posA = layout.positions.get("node-A")!;
+      const posB = layout.positions.get("node-B")!;
+
+      expect(posA).toBeDefined();
+      expect(posB).toBeDefined();
+      // Topological level: A is source (in=0, out=1), B is target (in=1)
+      expect(posB.y).toBeGreaterThan(posA.y);
+    });
+  });
 });
