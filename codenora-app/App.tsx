@@ -85,7 +85,7 @@ import Collab, {
 import { AppFooter } from "./components/AppFooter";
 import { AppMainMenu } from "./components/AppMainMenu";
 import { TopErrorBoundary } from "./components/TopErrorBoundary";
-import { CognoraMark } from "./components/CognoraLogo";
+import { SmartZeroMark, CognoraMark } from "./components/SmartZeroLogo";
 
 import {
   exportToBackend,
@@ -122,7 +122,10 @@ import DebugCanvas, {
 import { useSimulatedCollaborators } from "./debugCollaborators";
 import { AIComponents } from "./components/AI";
 import { AITeachingAgent } from "./components/AITeachingAgent";
-import { CognoraErrorBoundary } from "./components/CognoraErrorBoundary";
+import {
+  SmartZeroErrorBoundary,
+  CognoraErrorBoundary,
+} from "./components/SmartZeroErrorBoundary";
 
 import "./index.scss";
 
@@ -899,9 +902,9 @@ const ExcalidrawWrapper = () => {
               marginRight: "4px",
               userSelect: "none",
             }}
-            title="Codenora • Learn by seeing"
+            title="Smart Zero • Smart Digital Whiteboard"
           >
-            <CognoraMark size={24} />
+            <SmartZeroMark size={24} />
             <span
               style={{
                 fontSize: "16px",
@@ -911,7 +914,7 @@ const ExcalidrawWrapper = () => {
                 fontFamily: "var(--ui-font, sans-serif)",
               }}
             >
-              Codenora
+              Smart Zero
             </span>
           </div>
         )}
@@ -952,9 +955,9 @@ const ExcalidrawWrapper = () => {
         <AppFooter onChange={() => excalidrawAPI?.refresh()} />
         {excalidrawAPI && <AIComponents excalidrawAPI={excalidrawAPI} />}
         {excalidrawAPI && (
-          <CognoraErrorBoundary componentName="CognoraAITeachingAgent">
+          <SmartZeroErrorBoundary componentName="SmartZeroAITeachingAgent">
             <AITeachingAgent excalidrawAPI={excalidrawAPI} />
-          </CognoraErrorBoundary>
+          </SmartZeroErrorBoundary>
         )}
 
         <TTDDialogTrigger />

@@ -7,25 +7,25 @@ import { render } from "@excalidraw/excalidraw/tests/test-utils";
 import { AppMainMenu } from "../components/AppMainMenu";
 import { AppSidebar } from "../components/AppSidebar";
 import { AppWelcomeScreen } from "../components/AppWelcomeScreen";
-import { CognoraLogo } from "../components/CognoraLogo";
+import { SmartZeroLogo } from "../components/SmartZeroLogo";
 
-describe("Cognora Branding & UI Cleanliness", () => {
-  it("renders CognoraMark and CognoraLogo with correct text and attributes", () => {
-    const { container } = rtlRender(<CognoraLogo showTagline={true} />);
-    expect(screen.getByText("Cognora")).toBeTruthy();
+describe("Smart Zero Branding & UI Cleanliness", () => {
+  it("renders SmartZeroMark and SmartZeroLogo with correct text and attributes", () => {
+    const { container } = rtlRender(<SmartZeroLogo showTagline={true} />);
+    expect(screen.getByText("Smart Zero")).toBeTruthy();
     expect(screen.getByText(/Learn by seeing/i)).toBeTruthy();
     expect(container.querySelector("svg")).toBeTruthy();
   });
 
-  it("renders AppWelcomeScreen with Cognora brand identity and no Excalidraw+ promos", async () => {
+  it("renders AppWelcomeScreen with Smart Zero brand identity and no Excalidraw+ promos", async () => {
     const { container } = await render(
       <Excalidraw>
         <AppWelcomeScreen />
       </Excalidraw>,
     );
 
-    // Cognora headings
-    expect(screen.getAllByText("Cognora").length).toBeGreaterThan(0);
+    // Smart Zero headings
+    expect(screen.getAllByText("Smart Zero").length).toBeGreaterThan(0);
     expect(screen.getByText(/Learn by seeing/i)).toBeTruthy();
     expect(
       screen.getByText("Ask a question. Understand it visually."),
@@ -64,7 +64,7 @@ describe("Cognora Branding & UI Cleanliness", () => {
     expect(container.querySelector('a[href*="x.com/excalidraw"]')).toBeNull();
   });
 
-  it("renders AppSidebar with Cognora learning guidance instead of promo links", async () => {
+  it("renders AppSidebar with Smart Zero learning guidance instead of promo links", async () => {
     const { container } = await render(
       <Excalidraw
         initialData={{
@@ -80,7 +80,7 @@ describe("Cognora Branding & UI Cleanliness", () => {
       </Excalidraw>,
     );
 
-    expect(screen.getByText("Cognora Tutor")).toBeTruthy();
+    expect(screen.getByText("Smart Zero Tutor")).toBeTruthy();
     expect(screen.getByText("Ask. See. Understand.")).toBeTruthy();
     expect(screen.queryByText(/Excalidraw\+/i)).toBeNull();
     expect(screen.queryByText(/Sign up/i)).toBeNull();

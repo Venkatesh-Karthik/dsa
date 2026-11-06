@@ -69,7 +69,7 @@ export const AppMainMenu: React.FC<{
                 letterSpacing: "-0.01em",
               }}
             >
-              Cognora
+              Smart Zero
             </div>
             <div
               style={{

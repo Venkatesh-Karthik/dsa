@@ -15,7 +15,7 @@ import {
   type OrbPixelPosition,
   type OrbPositionRatio,
   type ViewportObstacle,
-} from "./CognoraOrbState";
+} from "./SmartZeroOrbState";
 
 export class OrbPositionManager {
   private currentRatio: OrbPositionRatio = { xRatio: 0.08, yRatio: 0.74 };

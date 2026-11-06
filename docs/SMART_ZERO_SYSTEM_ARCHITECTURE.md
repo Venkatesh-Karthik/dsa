@@ -1,19 +1,22 @@
 # COGNORA: Complete System Architecture & Technical Documentation
+
 ## AI-Native Visual Learning Environment
+
 **Document Classification**: Comprehensive Technical Reference Manual  
 **Author**: Cognora Core Architectural Engineering Team  
 **Repository**: `codenora-monorepo` (`codenora-app`, `packages/*`)  
 **Target Audience**: Systems Engineers, AI Researchers, Frontend Architects, and New Contributors  
 **Baseline Git Commit**: `ef503ff9` (Production Stabilization & Visual Reasoning Engine 5.0)  
-**Date of Record**: September 2026  
+**Date of Record**: September 2026
 
 ---
 
 ## Source of Truth & Status Classification Taxonomy
+
 Every feature, subsystem, and interface described in this technical documentation is classified strictly according to the following truth taxonomy:
 
 | Status Badge | Meaning in Repository |
-| :--- | :--- |
+| :-- | :-- |
 | **`[IMPLEMENTED]`** | Fully realized in active source code, covered by automated test suites, actively running in the runtime call path. |
 | **`[PARTIALLY IMPLEMENTED]`** | Core logic or interfaces exist; specific edge cases, UI bindings, or fallbacks are incomplete or in progress. |
 | **`[EXPERIMENTAL]`** | Active feature branch or opt-in subsystem under evaluation (e.g. WebGL Raymarched Shaders, Voice WebRTC). |
@@ -82,14 +85,18 @@ Every feature, subsystem, and interface described in this technical documentatio
 # 1. EXECUTIVE OVERVIEW & PEDAGOGICAL PHILOSOPHY
 
 ### What is Cognora? `[IMPLEMENTED]`
+
 **Cognora** is an AI-native visual learning environment that transforms complex computer science algorithms, mathematical systems, and architectural relationships into interactive, progressive, spatial teaching experiences rendered on an infinite digital canvas.
 
 ### The Problem Space
+
 Computer science education suffers from two fundamental failures:
+
 1. **Static, Unresponsive Visuals**: Traditional textbook diagrams show final states (e.g. a balanced AVL tree or a completed Dijkstra shortest-path tree) without elucidating the progressive mechanical decisions, temporary invariant violations, and causal trade-offs that occurred during execution.
 2. **Hallucinatory Raw LLM Output**: Standard generative AI interfaces output unverified, markdown-heavy walls of text. When asked to draw diagrams, LLMs frequently hallucinate incorrect tree connections, place nodes over one another, violate balance factor invariants, or invent nonexistent graph edges.
 
 ### The Central Philosophy: Separation of Meaning, Correctness, and Rendering
+
 Cognora solves this by enforcing strict architectural separation of concerns:
 
 ```
@@ -128,6 +135,7 @@ Cognora solves this by enforcing strict architectural separation of concerns:
 Cognora maintains two distinct architectural models: the idealized conceptual pipeline and the actual production execution graph.
 
 ### 2.1 Conceptual Architecture `[PLANNED / REFERENCE]`
+
 The conceptual model assumes an entirely asynchronous, event-driven cycle where a student's cognitive state is continuously modeled:
 
 ```mermaid
@@ -146,6 +154,7 @@ flowchart TD
 ```
 
 ### 2.2 Actual Runtime Architecture `[IMPLEMENTED]`
+
 In production, Cognora operates as a hybrid client-server React application embedded in Vite, where the backend runs as embedded dev/preview server middleware and the frontend executes all lesson playback 100% locally:
 
 ```mermaid
@@ -157,11 +166,11 @@ flowchart TB
         Inspector[CognoraContextualPanel.tsx]
         Orb[CognoraOrb.tsx WebGL Raymarched]
         Voice[BrowserSpeechProvider / SpeechDirector]
-        
+
         Playback[LessonPlaybackController.ts]
         Reconciler[scene-reconciler.ts]
         ExcalidrawCore[Excalidraw Canvas / Imperative API]
-        
+
         CmdRunner[semantic-command-runner.ts]
         IntentRouter[intent-router.ts]
     end
@@ -195,23 +204,23 @@ flowchart TB
 
 # 3. THE COMPLETE REQUEST-TO-CANVAS PIPELINE
 
-Tracing a standard user question (e.g. *"Explain how an AVL tree balances when inserting 10, 20, 30"*) across all 17 stages:
+Tracing a standard user question (e.g. _"Explain how an AVL tree balances when inserting 10, 20, 30"_) across all 17 stages:
 
 | Stage # | Stage Name | Implementation Location | Input | Output | Error Boundary |
-| :--- | :--- | :--- | :--- | :--- | :--- |
+| :-- | :-- | :-- | :-- | :-- | :-- |
 | **1** | Input Capture | `CognoraAIComposer.tsx` | User keystrokes / prompt text | Raw prompt string | Truncate > 4000 chars |
 | **2** | Intent Classification | `ai/intent-router.ts` | Raw prompt string | `UserIntent` (DSA, meta, cmd) | Falls back to `"CONCEPT_EXPLANATION"` |
 | **3** | Request Construction | `ai/ai-service.ts` | Prompt + Canvas Context | `TeachingRequest` JSON | Abort on empty string |
 | **4** | Server Ingestion | `ai/backend/server-handler.ts` | HTTP POST `/api/ai/teach` | Sanitized request object | 413 Payload Too Large / 400 Bad JSON |
 | **5** | In-Flight Deduplication | `ai/backend/server-handler.ts` | `generationId` + prompt hash | Shared Promise / Cached call | Prevents parallel duplicate LLM bills |
 | **6** | Provider Invocation | `ai/backend/nvidia-provider.ts` | System prompt + User query | NVIDIA OpenAI-compatible payload | 502/504 Timeout / Circuit breaker |
-| **7** | Response Extraction | `ai/backend/response-extractor.ts`| Raw SSE stream / JSON string | Parsed JSON object | Strip markdown ticks / JSON repair |
+| **7** | Response Extraction | `ai/backend/response-extractor.ts` | Raw SSE stream / JSON string | Parsed JSON object | Strip markdown ticks / JSON repair |
 | **8** | Schema Validation | `ai/backend/dsl-validator.ts` | Parsed JSON object | `ValidTeachingResponse` | 502 Bad Gateway if schema invalid |
 | **9** | Ordered De-collapse | `ai/ordered-operation-engine.ts` | Visual lesson proposal | Step-by-step uncollapsed steps | Synthesizes baseline State 0 + rotations |
-| **10** | Correctness Verification| `ai/correctness-engine.ts` | Raw transformations + World | `AuthoritativeSemanticModel` | Repair dangling links / reject bogus steps |
+| **10** | Correctness Verification | `ai/correctness-engine.ts` | Raw transformations + World | `AuthoritativeSemanticModel` | Repair dangling links / reject bogus steps |
 | **11** | Moment Compilation | `ai/transformation-timeline.ts` | Validated model + Invariants | `TeachingMoment[]` array | Throws `TimelineCompilationError` |
 | **12** | Composition Planning | `ai/visual-reasoning/` | `SemanticWorld` relationships | `VisualCompositionPlan` | Fallback to `"network"` / `"pipeline"` |
-| **13** | Spatial Layout | `ai/layout-engine.ts` | Entities + Strategy | 2D Bounding Boxes (`positions` Map)| Fallback to circular distribution |
+| **13** | Spatial Layout | `ai/layout-engine.ts` | Entities + Strategy | 2D Bounding Boxes (`positions` Map) | Fallback to circular distribution |
 | **14** | Connector Routing | `ai/visual-reasoning/` | Node perimeters + obstacles | Bezier / Direct connector routes | Flank routing fallback around obstacles |
 | **15** | Label Placement | `ai/visual-reasoning/` | Connector routes + labels | BoundingBox positions | Corridor-clear normal projection |
 | **16** | Scene Reconciliation | `ai/scene-reconciler.ts` | Visual Elements vs Canvas | Excalidraw Element mutations | Preserves element identity (`customData`) |
@@ -224,20 +233,24 @@ Tracing a standard user question (e.g. *"Explain how an AVL tree balances when i
 Cognora provides four input channels:
 
 ### 4.1 Natural Language Processing `[IMPLEMENTED]`
+
 - Captured in [`CognoraAIComposer.tsx`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/components/CognoraAIComposer.tsx).
 - Evaluated by [`intent-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/intelligence/intent-engine.ts) and [`question-understanding.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/question-understanding.ts).
 - Detects concept taxonomy: Data Structures (`Tree`, `Graph`, `Heap`, `Linked List`, `Array`), Algorithms (`Dijkstra`, `BFS`, `DFS`, `Binary Search`, `Quick Sort`, `Merge Sort`), Systems (`LRU Cache`, `TCP Handshake`, `Transactions`).
 
 ### 4.2 Slash Commands (`/`) `[IMPLEMENTED]`
+
 - Triggered when input begins with `/`.
 - Autocomplete palette opens via [`CognoraCommandPalette.tsx`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/components/CognoraCommandPalette.tsx).
 - Real-time argument parsing and typing handled by [`command-parser.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/commands/command-parser.ts).
 
 ### 4.3 Handwriting & Ink Drawing `[IMPLEMENTED]`
+
 - Supported via Excalidraw freehand tool.
 - [`handwriting-command-detector.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/commands/handwriting-command-detector.ts) analyzes stroke sequences to detect user-drawn gestures (e.g., crossing out a node $\rightarrow$ delete command; drawing an arrow $\rightarrow$ connect command).
 
 ### 4.4 Follow-Up & Meta Questions `[IMPLEMENTED]`
+
 - Handled by [`context-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/intelligence/context-engine.ts).
 - Resolves relative queries ("Why did that happen?", "Show that again", "Go slower") by binding directly to the active `TeachingMoment` and `worldVersion`.
 
@@ -261,7 +274,9 @@ flowchart TD
 ```
 
 ### 5.1 Command Registry Taxonomy `[IMPLEMENTED]`
+
 Defined in [`command-registry.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/commands/command-registry.ts):
+
 - **Structural**: `/insert <val>`, `/delete <val>`, `/search <val>`, `/rotate <left|right>`, `/heapify`, `/relax <u, v, w>`.
 - **Navigation & Playback**: `/step <next|prev|index>`, `/play`, `/pause`, `/speed <0.5|1|2>`, `/replay`, `/reset`.
 - **Visual & Layout**: `/align`, `/compact`, `/expand`, `/theme <dark|light>`, `/clear`.
@@ -272,6 +287,7 @@ Defined in [`command-registry.ts`](file:///c:/Users/venka/Desktop/excalidraw/cod
 # 6. AI SUBSYSTEM: NVIDIA NEMOTRON & MULTI-PROVIDER ARCHITECTURE
 
 ### 6.1 Provider Hierarchy & Selection `[IMPLEMENTED]`
+
 The AI backend is located in `codenora-app/ai/backend/`. Ingestion is managed by `ProviderRouter` (`provider-router.ts`), which routes requests based on environment variables:
 
 ```
@@ -283,6 +299,7 @@ ProviderRouter (Default)
 ```
 
 ### 6.2 NVIDIA Integration Specifics
+
 - **Endpoint**: `https://integrate.api.nvidia.com/v1/chat/completions` (OpenAI compatible).
 - **Default Model**: `nvidia/nemotron-3-ultra-550b-a55b`.
 - **Token Budget**: 32,768 tokens (configured via `NVIDIA_MAX_TOKENS`).
@@ -307,7 +324,9 @@ flowchart LR
 ```
 
 ### 7.1 Schema Validation Protocol `[IMPLEMENTED]`
+
 [`dsl-validator.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/backend/dsl-validator.ts) enforces:
+
 - Presence of valid `topic`, `concept`, and `initialState`.
 - Every step contains an `action`, `semanticFocus`, `title`, and `explanation`.
 - Entity coordinates are **prohibited**; the LLM is only permitted to specify abstract semantic entities and relationships.
@@ -358,6 +377,7 @@ classDiagram
 ```
 
 ### Entity Conservation Law `[IMPLEMENTED]`
+
 When an entity moves, updates value, or changes highlight state, its `id` **must remain invariant**. Re-generating entities with new random IDs between steps is strictly prohibited by `SemanticRepairEngine` (`correctness-engine.ts`), preventing visual jitter and preserving smooth animations in Excalidraw.
 
 ---
@@ -399,7 +419,9 @@ flowchart TD
 ```
 
 ### 10.1 Four Progressive Teaching Steps `[IMPLEMENTED]`
+
 Implemented in [`ordered-operation-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/ordered-operation-engine.ts) (`synthesizeTreeSteps`):
+
 1. **BST Insertion Step**: Node `30` is placed as right child of `20`.
 2. **Height & Balance Factor Update**: Heights recalculate ($h(10)=3, h(20)=2, h(30)=1$). Balance factor of root `10` violates invariant: $BF(10) = h(left) - h(right) = 0 - 2 = -2$.
 3. **Rotation Diagnosis & Execution**: System classifies violation as **RR Case** (Right-Right skew). Left rotation synthesized at node `10`.
@@ -410,6 +432,7 @@ Implemented in [`ordered-operation-engine.ts`](file:///c:/Users/venka/Desktop/ex
 # 11. DEEP CASE STUDY 2: DIJKSTRA'S SHORTEST PATH ALGORITHM
 
 Tracing Dijkstra's algorithm across an undirected weighted graph:
+
 ```
        ( A )
       /     \
@@ -423,7 +446,9 @@ Tracing Dijkstra's algorithm across an undirected weighted graph:
 ```
 
 ### 11.1 The Operational Execution Stages `[IMPLEMENTED]`
+
 Synthesized by `OrderedOperationEngine.synthesizeDijkstraSteps`:
+
 1. **Baseline State 0**: Graph initialized. $dist[A] = 0$, all other nodes $\infty$. Priority Queue initialized with $(A, 0)$.
 2. **Pop Source Node A**: Mark $A$ as visiting (`highlight = "visiting"`). Inspect incident edges $(A, B, 4)$ and $(A, C, 2)$.
 3. **Relax Edge $A \rightarrow C$**: $0 + 2 < \infty \implies dist[C] = 2, pred[C] = A$. Push $(C, 2)$ to queue.
@@ -440,6 +465,7 @@ Synthesized by `OrderedOperationEngine.synthesizeDijkstraSteps`:
 # 12. PEDAGOGICAL TEACHING ENGINE & TEACHER BRAIN
 
 The **Teacher Brain** ([`teacher-brain.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/intelligence/teacher-brain.ts)) governs cognitive budgeting:
+
 - **Pacing**: Dynamically determines whether an operation requires micro-stepping (e.g. pointer swaps) or macro-stepping.
 - **Cognitive Load Controller**: Limits the number of simultaneous visual highlights in a single moment to $\le 3$ elements.
 - **Adaptive Strategy**: Adjusts depth based on student feedback ("I don't understand" splits the current transformation into fine-grained atomic steps).
@@ -459,6 +485,7 @@ flowchart LR
 ```
 
 The learner state model ([`student-state.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/intelligence/student-state.ts)) tracks:
+
 - `comprehensionScore`: Moving average of concept mastery $[0.0, 1.0]$.
 - `confusionIndicators`: Counter for repeated pauses, replays, or "why" queries.
 - `pacePreference`: `"slower" | "standard" | "faster"`.
@@ -527,7 +554,7 @@ export interface TeachingMoment {
 Located in [`visual-composition-planner.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/visual-reasoning/visual-composition-planner.ts), the composition engine maps semantic relationships to spatial strategies:
 
 | Primary Strategy | Detection Criteria | Semiotic Layout Form |
-| :--- | :--- | :--- |
+| :-- | :-- | :-- |
 | **`"network"`** | Multi-parent in-degree > 1, cycles, weighted connections | Topology-Aware Layered Graph (Barycentric crossing reduction) |
 | **`"hierarchical"`** | Single-parent acyclic hierarchy, parent/child relationships | Recursive Subtree Bounding Box Tree |
 | **`"pipeline"`** | Sequential predecessor/successor chains, 1D order | Linear Sequential Flow (Horizontal Array / Linked List) |
@@ -539,6 +566,7 @@ Located in [`visual-composition-planner.ts`](file:///c:/Users/venka/Desktop/exca
 # 16. GEOMETRY & LAYOUT ENGINE
 
 Cognora generates 100% deterministic geometry via [`layout-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/layout-engine.ts):
+
 - AI models produce semantic topology, **never raw pixel coordinates**.
 - Coordinates are computed relative to an origin $(X_0, Y_0)$ with standard clearances.
 - Layout persistence: Unchanged nodes retain coordinates across steps to prevent disorienting camera jumps.
@@ -565,11 +593,13 @@ This guarantees that graphs such as Dijkstra, Bellman-Ford, and state networks n
 # 18. HIERARCHICAL TREE & ORDERED SEQUENCE LAYOUTS `[IMPLEMENTED]`
 
 ### 18.1 Trees
+
 - Root placed at top; levels spaced at $\Delta Y = 100\text{px}$.
 - Subtree widths calculated recursively to prevent overlapping leaves.
 - Left and right child slots maintained even when a child is absent.
 
 ### 18.2 Sequences & Arrays
+
 - Linear array cells positioned at uniform horizontal pitch ($W = 60\text{px}, \text{gap} = 4\text{px}$).
 - Doubly-linked lists allocate $40\text{px}$ gap for bidirectional pointer arrows.
 
@@ -578,8 +608,8 @@ This guarantees that graphs such as Dijkstra, Bellman-Ford, and state networks n
 # 19. CONNECTOR ROUTING & PARALLEL TRACK GEOMETRY `[IMPLEMENTED]`
 
 Implemented in [`connector-router.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/visual-reasoning/connector-router.ts):
-- **Exact Circular Perimeters**: Connectors terminate at exact perimeter coordinates:
-  $$x = cx + r \cos \theta, \quad y = cy + r \sin \theta$$
+
+- **Exact Circular Perimeters**: Connectors terminate at exact perimeter coordinates: $$x = cx + r \cos \theta, \quad y = cy + r \sin \theta$$
 - **Bidirectional Edges**: Parallel edges between nodes $A$ and $B$ route along canonical normal perpendicular offsets ($\Delta = 24\text{px}$), preventing collinear overlap.
 - **Flank Detours**: Connectors detect intervening node obstacles and route cleanly above, below, or beside them.
 
@@ -588,6 +618,7 @@ Implemented in [`connector-router.ts`](file:///c:/Users/venka/Desktop/excalidraw
 # 20. RELATIONSHIP LABEL PLACEMENT & CORRIDOR CLEARANCE `[IMPLEMENTED]`
 
 Implemented in [`relationship-label-planner.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/visual-reasoning/relationship-label-planner.ts):
+
 - Edge weights project perpendicularly from edge midpoints along normal vectors (`mid-normal-pos`, `mid-normal-neg`).
 - Rendered within high-contrast pill capsules to prevent connector stroke strike-through.
 - Evaluates candidate positions against node bounding boxes to ensure zero node overlap.
@@ -597,6 +628,7 @@ Implemented in [`relationship-label-planner.ts`](file:///c:/Users/venka/Desktop/
 # 21. EXCALIDRAW CANVAS INTEGRATION & CUSTOM DATA BINDINGS
 
 Cognora embeds `@excalidraw/excalidraw` directly in React:
+
 - Elements are bound using Excalidraw's `customData` payload:
   ```json
   {
@@ -615,6 +647,7 @@ Cognora embeds `@excalidraw/excalidraw` directly in React:
 # 22. SCENE RECONCILIATION & STABLE IDENTITY CONSERVATION `[IMPLEMENTED]`
 
 Located in [`scene-reconciler.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/scene-reconciler.ts):
+
 - Instead of wiping and appending elements on each step, Cognora computes element diffs.
 - Existing elements undergo property transitions (fill color, stroke, coordinates).
 - Obsolete temporary elements are removed without disturbing persistent structural nodes.
@@ -624,6 +657,7 @@ Located in [`scene-reconciler.ts`](file:///c:/Users/venka/Desktop/excalidraw/cod
 # 23. PURE-LOCAL PLAYBACK CONTROLLER & INTERACTIVE TIMELINE `[IMPLEMENTED]`
 
 Located in [`lesson-playback-controller.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/lesson-playback-controller.ts):
+
 - All `TeachingMoments` are pre-compiled upon lesson generation.
 - **Zero Network Round-Trips**: Play, Pause, Next, Previous, and Scrubbing execute in $0\text{ms}$ locally.
 - Synchronizes audio narration, inspector content, camera viewport, and canvas elements.
@@ -633,6 +667,7 @@ Located in [`lesson-playback-controller.ts`](file:///c:/Users/venka/Desktop/exca
 # 24. THE CONTEXTUAL INSPECTOR SUBSYSTEM `[IMPLEMENTED]`
 
 Located in [`CognoraContextualPanel.tsx`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/components/CognoraContextualPanel.tsx):
+
 - Displays active transformation rationale, invariant validation reports, and code context.
 - Four tabbed perspectives:
   1. **Analyze**: Invariant health, time/space complexity, operations count.
@@ -645,6 +680,7 @@ Located in [`CognoraContextualPanel.tsx`](file:///c:/Users/venka/Desktop/excalid
 # 25. THE TUTOR CONVERSATIONAL SUBSYSTEM `[IMPLEMENTED]`
 
 Implemented in [`AITeachingAgent.tsx`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/components/AITeachingAgent.tsx):
+
 - Provides contextual chat interface embedded alongside the canvas.
 - Automatically injects the active `TeachingMoment`, selected canvas entities, and world version into follow-up prompts.
 
@@ -653,6 +689,7 @@ Implemented in [`AITeachingAgent.tsx`](file:///c:/Users/venka/Desktop/excalidraw
 # 26. SEMANTIC TEACHING CALLOUT SYSTEM `[IMPLEMENTED]`
 
 Located in [`SemanticTeachingCallout.tsx`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/components/SemanticTeachingCallout.tsx) and [`CognoraOverlayPlacement.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/components/CognoraOverlayPlacement.ts):
+
 - Renders an educational floating card anchored to the active focal entity.
 - Computes collision-free placement and draws dynamic SVG leader lines from callout to target.
 
@@ -670,6 +707,7 @@ Located in [`SemanticTeachingCallout.tsx`](file:///c:/Users/venka/Desktop/excali
 # 28. COGNORAORB: 3D LIQUID GLASS PHYSICAL PRESENCE `[IMPLEMENTED]`
 
 Located in [`codenora-app/components/CognoraOrb/`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/components/CognoraOrb/):
+
 - **WebGL Raymarched Sphere**: Custom GLSL fragment shader renders a fluid liquid glass sphere.
 - **State Machine**: Visual pulsation and color shift across states: `idle` (ambient indigo), `listening` (cyan glow), `thinking` (turbulent violet swirl), `speaking` (audio-reactive wave displacement), `paused` (muted amber).
 - **Physics Engine**: Smooth spring-damper tracking follows conversational focus.
@@ -679,7 +717,8 @@ Located in [`codenora-app/components/CognoraOrb/`](file:///c:/Users/venka/Deskto
 # 29. FOLLOW-UP CONTEXT & RELATIVE QUERY RESOLUTION `[IMPLEMENTED]`
 
 Handled by [`context-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/intelligence/context-engine.ts):
-- Resolves implicit pronouns (*"Why did it pick that node?"* $\rightarrow$ looks up `moment.semanticFocus.entityIds[0]`).
+
+- Resolves implicit pronouns (_"Why did it pick that node?"_ $\rightarrow$ looks up `moment.semanticFocus.entityIds[0]`).
 - Reconstructs delta context between step $N-1$ and step $N$.
 
 ---
@@ -687,7 +726,8 @@ Handled by [`context-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/coden
 # 30. COUNTERFACTUAL WHAT-IF BRANCHING ENGINE `[IMPLEMENTED]`
 
 Implemented in [`branch-manager.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/intelligence/branch-manager.ts) and [`counterfactual-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/counterfactual-engine.ts):
-- User asks: *"What if edge C -> D had weight 1 instead of 8?"*
+
+- User asks: _"What if edge C -> D had weight 1 instead of 8?"_
 - Clones current semantic state into an isolated branch (`branchId = "branch-xyz"`).
 - Re-executes algorithm forward from current step.
 - Mounts branch scene directly on Excalidraw.
@@ -725,6 +765,7 @@ flowchart TD
 # 33. BACKEND SERVER ARCHITECTURE & VITE MIDDLEWARE `[IMPLEMENTED]`
 
 The backend is zero-dependency, zero-CORS middleware mounted directly into Vite via [`vite-plugin.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/backend/vite-plugin.ts) and [`server-handler.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/backend/server-handler.ts):
+
 - **`/api/ai/teach`**: Main generation endpoint.
 - **`/api/ai/provider-info`**: Active model configuration reporting.
 - **`/api/voice/synthesize`**: Chatterbox voice bridge.
@@ -734,6 +775,7 @@ The backend is zero-dependency, zero-CORS middleware mounted directly into Vite 
 # 34. COMPREHENSIVE DATA FLOW MAPS
 
 ### 34.1 Normal Lesson Generation Flow
+
 ```
 User Prompt -> AIComposer -> /api/ai/teach -> ProviderRouter -> NvidiaProvider
   -> Nemotron API -> ResponseExtractor -> DSLValidator -> OrderedOperationEngine
@@ -741,12 +783,14 @@ User Prompt -> AIComposer -> /api/ai/teach -> ProviderRouter -> NvidiaProvider
 ```
 
 ### 34.2 Deterministic Slash Command Flow
+
 ```
 User /command -> CommandParser -> CommandRegistry -> SemanticCommandRunner
   -> Mutate SemanticWorld -> Recompile Moment -> SceneReconciler -> Excalidraw (0ms)
 ```
 
 ### 34.3 Counterfactual What-If Flow
+
 ```
 What-if query -> BranchManager -> Clone State -> Mutate Edge -> Recompute Invariants
   -> Compile Branch Moments -> Mount to Canvas -> User exits -> Restore Main State
@@ -757,6 +801,7 @@ What-if query -> BranchManager -> Clone State -> Mutate Edge -> Recompute Invari
 # 35. SUBSYSTEM ERROR ISOLATION & RESILIENCE ARCHITECTURE `[IMPLEMENTED]`
 
 Cognora guarantees that a failure in one subsystem never crashes the entire application:
+
 - **Voice Failure**: If browser speech synthesis or Chatterbox fails, visual timeline playback continues unimpeded.
 - **AI Failure**: If NVIDIA Nemotron times out or returns malformed JSON, system returns structured HTTP error and suggests local mock lessons.
 - **Layout Failure**: If layout crossing reduction encounters degenerate graphs, system falls back to circular distribution.
@@ -825,11 +870,11 @@ codenora-monorepo/
 # 39. EXHAUSTIVE FILE-BY-FILE ARCHITECTURAL MATRIX
 
 | File Path | Core Responsibility | Key Inputs | Key Outputs | Dependents | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
+| :-- | :-- | :-- | :-- | :-- | :-- |
 | `ai/teaching-moment.ts` | Defines `TeachingMoment` interface | SceneState, prose | Moment contract | All subsystems | **`[IMPLEMENTED]`** |
 | `ai/authoritative-model.ts` | Single source of truth model | Problem, World, Rules | Validated model | CorrectnessEngine | **`[IMPLEMENTED]`** |
 | `ai/correctness-engine.ts` | 16-point invariant validation | Raw transformations | Validated model | Timeline compiler | **`[IMPLEMENTED]`** |
-| `ai/ordered-operation-engine.ts` | Uncollapses coarse plans into steps | Operations, Prompt | Synthesized steps | Transformation timeline| **`[IMPLEMENTED]`** |
+| `ai/ordered-operation-engine.ts` | Uncollapses coarse plans into steps | Operations, Prompt | Synthesized steps | Transformation timeline | **`[IMPLEMENTED]`** |
 | `ai/layout-engine.ts` | Generates 2D layout coordinates | Semantic entities | BoundingBox positions | Scene reconciler | **`[IMPLEMENTED]`** |
 | `ai/visual-reasoning/connector-router.ts` | Routes clean collision-free edges | Node bounds, Obstacles | CandidateRoute | Scene reconciler | **`[IMPLEMENTED]`** |
 | `ai/visual-reasoning/relationship-label-planner.ts` | Places edge weight labels | Route, Node bounds | Label placement | Scene reconciler | **`[IMPLEMENTED]`** |
@@ -894,6 +939,7 @@ flowchart TD
 # 41. TESTING ARCHITECTURE & VERIFICATION STRATEGY
 
 Cognora maintains **73 automated test suites** in `codenora-app/tests/` executed via Vitest:
+
 - **Correctness Tests**: `avl-correctness.test.ts`, `authoritative-world-orchestration.test.ts`
 - **Visual & Layout Tests**: `graph-visual-layout.test.ts`, `universal-semantic-layout.test.ts`, `layout-stability.test.ts`
 - **Voice & Multimodal Tests**: `browser-speech-provider.test.ts`, `voice-engine.test.ts`, `cognora-orb.test.ts`
@@ -905,10 +951,12 @@ Cognora maintains **73 automated test suites** in `codenora-app/tests/` executed
 # 42. DEPLOYMENT ARCHITECTURE & OPERATIONAL ENVIRONMENT
 
 ### 42.1 Development Mode `[IMPLEMENTED]`
+
 - Run: `yarn start` (executes `yarn --cwd ./codenora-app start`).
 - Vite dev server starts on port `3000` with hot-module reloading and embedded AI middleware on `/api/ai/*`.
 
 ### 42.2 Production Build `[IMPLEMENTED]`
+
 - Run: `yarn build` (compiles all packages and runs `vite build`).
 - Outputs static single-page application into `codenora-app/build/`.
 - In production, `/api/ai/*` endpoints must be proxied to a Node.js runtime executing `server-handler.ts`.
@@ -918,7 +966,7 @@ Cognora maintains **73 automated test suites** in `codenora-app/tests/` executed
 # 43. KNOWN LIMITATIONS & TECHNICAL DEBT AUDIT
 
 | Severity | Subsystem | Issue Description | Current Mitigation | Permanent Solution |
-| :--- | :--- | :--- | :--- | :--- |
+| :-- | :-- | :-- | :-- | :-- |
 | **MEDIUM** | Layout Engine | Large dense graphs ($N > 30$) can experience crossing congestion. | Barycentric sorting and generous clearances. | Integrate WebAssembly-compiled Sugiyama / Force-directed layout. |
 | **MEDIUM** | Voice Engine | Python Chatterbox service requires separate manual launch script. | Defaulted to native `BrowserSpeechProvider`. | Containerize Chatterbox as sidecar or cloud microservice. |
 | **LOW** | Excalidraw | Deep component tree re-renders during active canvas pan/zoom. | Memoized hooks and throttled zoom listeners. | Implement fine-grained Jotai atomic subscriptions. |
@@ -928,11 +976,11 @@ Cognora maintains **73 automated test suites** in `codenora-app/tests/` executed
 # 44. CURRENT IMPLEMENTATION VS INTENDED ARCHITECTURE MATRIX
 
 | Subsystem Dimension | Current Implementation `[IMPLEMENTED]` | Intended Future Architecture `[PLANNED]` | Status |
-| :--- | :--- | :--- | :--- |
+| :-- | :-- | :-- | :-- |
 | **Primary AI Provider** | NVIDIA Nemotron-3 Ultra via REST API | Streaming token reasoning with speculative local draft models | **`[PARTIALLY IMPLEMENTED]`** |
 | **Voice Narration** | Native browser `SpeechSynthesis` with sentence chunking | Neural low-latency WebRTC streaming voice with real-time pitch | **`[IMPLEMENTED]`** |
 | **Visual Reasoning** | Visual Reasoning Engine 5.0 (Heuristic + Barycentric) | Learned neural semiotic graph layout models | **`[IMPLEMENTED]`** |
-| **What-If Exploration**| Local scene graph cloning and in-place timeline mounting | Multi-timeline divergent canvas trees with visual diff merge | **`[PARTIALLY IMPLEMENTED]`** |
+| **What-If Exploration** | Local scene graph cloning and in-place timeline mounting | Multi-timeline divergent canvas trees with visual diff merge | **`[PARTIALLY IMPLEMENTED]`** |
 | **Deployment** | Vite SPA + Node.js Connect Middleware | Edge-deployed serverless functions + WebAssembly execution core | **`[PARTIALLY IMPLEMENTED]`** |
 
 ---
@@ -942,18 +990,21 @@ Cognora maintains **73 automated test suites** in `codenora-app/tests/` executed
 A practical reference for engineers modifying Cognora:
 
 ### 45.1 Adding a New Visual Primitive
+
 1. Register primitive token in [`visual-primitives/design-tokens.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/visual-primitives/design-tokens.ts).
 2. Add capability descriptor in [`visual-capabilities.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/visual-capabilities.ts).
 3. Map semantic role in [`visual-capability-registry.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/visual-reasoning/visual-capability-registry.ts).
 4. Implement Excalidraw renderer in [`visual-renderer.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/visual-renderer.ts).
 
 ### 45.2 Adding a New Slash Command
+
 1. Define command metadata and arguments in [`command-registry.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/commands/command-registry.ts).
 2. If deterministic, implement semantic execution in [`semantic-command-runner.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/commands/semantic-command-runner.ts).
 3. Add autocomplete keywords in `command-registry.ts`.
 4. Add verification test in `codenora-app/tests/commands.test.ts`.
 
 ### 45.3 Adding a New Invariant Check
+
 1. Add rule definition in [`rules-invariants.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/rules-invariants.ts).
 2. Wire evaluation into [`correctness-engine.ts`](file:///c:/Users/venka/Desktop/excalidraw/codenora-app/ai/correctness-engine.ts).
 3. Surface violation code in `CorrectnessValidationReport`.
@@ -963,6 +1014,7 @@ A practical reference for engineers modifying Cognora:
 # 46. HOW TO ADD A NEW DOMAIN OR ALGORITHM
 
 Follow this standard pipeline:
+
 ```
 1. Formal Problem Definition (problem-model.ts)
    -> 2. Semantic World Invariants (rules-invariants.ts)
@@ -986,7 +1038,8 @@ Follow this standard pipeline:
 
 # 48. END-TO-END WALKTHROUGH TRACE: DIJKSTRA ALGORITHM
 
-Trace of user submitting: *"Dijkstra algorithm on a 5-node graph from A"*:
+Trace of user submitting: _"Dijkstra algorithm on a 5-node graph from A"_:
+
 1. `CognoraAIComposer.tsx`: Input captured $\rightarrow$ POST `/api/ai/teach`.
 2. `server-handler.ts`: Validates request, calls `NvidiaNemotronProvider`.
 3. `prompts.ts`: Nemotron receives Dijkstra pedagogical prompt $\rightarrow$ returns JSON DSL with vertices $A, B, C, D, E$ and weighted edges.
@@ -996,13 +1049,14 @@ Trace of user submitting: *"Dijkstra algorithm on a 5-node graph from A"*:
 7. `connector-router.ts`: Connects circular perimeters with radial vectors.
 8. `relationship-label-planner.ts`: Positions weight labels ($4, 2, 1, 8, 10$) in corridors without touching nodes.
 9. `scene-reconciler.ts`: Mounts nodes and connectors onto Excalidraw with stable IDs.
-10. `AITeachingAgent.tsx`: Mounts timeline; `BrowserSpeechProvider` speaks sentence 1: *"We begin at source vertex A with initial distance zero..."*.
+10. `AITeachingAgent.tsx`: Mounts timeline; `BrowserSpeechProvider` speaks sentence 1: _"We begin at source vertex A with initial distance zero..."_.
 
 ---
 
 # 49. END-TO-END WALKTHROUGH TRACE: AVL TREE BALANCING
 
-Trace of user submitting: *"Insert 10, 20, 30 into an AVL tree"*:
+Trace of user submitting: _"Insert 10, 20, 30 into an AVL tree"_:
+
 1. `ordered-operation-engine.ts` detects AVL insertion sequence $\rightarrow$ synthesizes 4 explicit teaching moments.
 2. Moment 1: Insert 10 (Root).
 3. Moment 2: Insert 20 (Right child).
@@ -1118,3 +1172,4 @@ Trace of user submitting: *"Insert 10, 20, 30 into an AVL tree"*:
        |   CognoraOrb                 -> WebGL raymarched fluid liquid glass sphere    |
        +-------------------------------------------------------------------------------+
 ===================================================================================================
+```

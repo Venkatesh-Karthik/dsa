@@ -1013,7 +1013,7 @@ export const BUILTIN_COMMANDS: CommandDefinition[] = [
     aliases: ["palette"],
     category: "SYSTEM",
     executionClass: "LOCAL",
-    description: "Opens the Cognora Liquid Glass command palette",
+    description: "Opens the Smart Zero command palette",
     syntax: "/commands",
     examples: ["/commands"],
     example: "/commands",
@@ -1269,7 +1269,7 @@ export function getHelpText(cmdName?: string): string {
   }
 
   const lines: string[] = [
-    "Cognora Universal Command System",
+    "Smart Zero Universal Command System",
     "Type '/' to open the command palette or run any command directly.",
     "",
     "Primary Categories:",

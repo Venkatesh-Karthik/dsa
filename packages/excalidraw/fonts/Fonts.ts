@@ -34,7 +34,7 @@ import type { Scene } from "@excalidraw/element";
 import { CascadiaFontFaces } from "./Cascadia";
 import { ComicShannsFontFaces } from "./ComicShanns";
 import { EmojiFontFaces } from "./Emoji";
-import { ExcalidrawFontFace } from "./ExcalidrawFontFace";
+import { SmartZeroFontFace as ExcalidrawFontFace } from "./SmartZeroFontFace";
 import { ExcalifontFontFaces } from "./Excalifont";
 import { HelveticaFontFaces } from "./Helvetica";
 import { LiberationFontFaces } from "./Liberation";

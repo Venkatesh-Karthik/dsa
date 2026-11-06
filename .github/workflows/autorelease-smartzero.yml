@@ -1,11 +1,11 @@
-name: Auto release excalidraw next
+name: Auto release Smart Zero next
 on:
   push:
     branches:
       - release
 
 jobs:
-  Auto-release-excalidraw-next:
+  Auto-release-smart-zero-next:
     runs-on: ubuntu-latest
 
     steps:

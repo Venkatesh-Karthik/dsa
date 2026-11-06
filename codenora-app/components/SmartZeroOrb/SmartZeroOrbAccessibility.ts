@@ -7,7 +7,7 @@
  * - ARIA live announcements & accessible tooltips
  */
 
-import type { OrbBaseState } from "./CognoraOrbState";
+import type { OrbBaseState } from "./SmartZeroOrbState";
 
 export class OrbAccessibilityManager {
   private prefersReducedMotion: boolean = false;
@@ -63,7 +63,7 @@ export class OrbAccessibilityManager {
    * Generates a descriptive ARIA label for screen readers based on the active state.
    */
   public getAriaLabel(state: OrbBaseState, caption?: string): string {
-    const baseDesc = "Cognora Voice Presence";
+    const baseDesc = "Smart Zero Voice Presence";
     let stateDesc = "";
 
     switch (state) {

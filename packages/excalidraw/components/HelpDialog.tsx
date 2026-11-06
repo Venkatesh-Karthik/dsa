@@ -39,12 +39,12 @@ const Header = () => (
           letterSpacing: "-0.02em",
         }}
       >
-        Cognora
+        Smart Zero
       </strong>
       <span
         style={{ fontSize: "0.85rem", color: "var(--text-secondary, #64748b)" }}
       >
-        • Learn by seeing.
+        • Smart Digital Whiteboard
       </span>
     </div>
     <p
@@ -55,8 +55,7 @@ const Header = () => (
         lineHeight: 1.5,
       }}
     >
-      Cognora is an AI-powered visual learning workspace. Ask a question and let
-      Cognora explain it visually on the canvas.
+      Smart Zero is a smart digital whiteboard with drawing, sketching, diagramming, and an interactive visual assistant.
     </p>
   </div>
 );

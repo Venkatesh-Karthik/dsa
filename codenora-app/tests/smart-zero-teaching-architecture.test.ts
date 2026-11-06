@@ -7,7 +7,10 @@
  */
 import "vitest-canvas-mock";
 import { describe, it, expect, beforeEach } from "vitest";
-import { CognoraWorldModel } from "../ai/intelligence/cognora-world-model";
+import {
+  SmartZeroWorldModel,
+  CognoraWorldModel,
+} from "../ai/intelligence/smart-zero-world-model";
 import {
   TeacherBrain,
   computeLearnerUpdate,

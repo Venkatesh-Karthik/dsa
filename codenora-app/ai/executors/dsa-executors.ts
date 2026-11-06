@@ -143,7 +143,7 @@ export class ArrayExecutor implements AlgorithmExecutor {
       }
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || `Executed ${opType}`,
@@ -308,7 +308,7 @@ export class LinkedListExecutor implements AlgorithmExecutor {
       whatChanged = `Inserted node ${val} into linked list.`;
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || whatChanged,
@@ -442,7 +442,7 @@ export class DoublyLinkedListExecutor implements AlgorithmExecutor {
       whatChanged = `Inserted node ${val} with both next and prev pointers.`;
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || whatChanged,
@@ -557,7 +557,7 @@ export class StackExecutor implements AlgorithmExecutor {
       }
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || whatChanged,
@@ -651,7 +651,7 @@ export class QueueExecutor implements AlgorithmExecutor {
       }
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || whatChanged,
@@ -728,7 +728,7 @@ export class LinearSearchExecutor implements AlgorithmExecutor {
       }
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Check Index ${currIdx}`,
       description:
@@ -834,7 +834,7 @@ export class BinarySearchExecutor implements AlgorithmExecutor {
     const midVal = midEnt?.value;
     const calc = `low=${low}, high=${high}, mid=⌊(${low}+${high})/2⌋=${mid} -> A[${mid}]=${midVal}`;
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Binary Search Window [${low}, ${high}]`,
       description:
@@ -936,7 +936,7 @@ export class BubbleSortExecutor implements AlgorithmExecutor {
       affected.push(entA.id, entB.id);
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Bubble Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || whatChanged,
@@ -1075,7 +1075,7 @@ export class BstExecutor implements AlgorithmExecutor {
       properties: { highlight: "accent", treeId: "bst-main" },
     });
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Inserted ${val}`,
       description: ctx?.aiNarrative?.explanation || `Inserted node ${val} into BST.`,
@@ -1200,7 +1200,7 @@ export class AvlTreeExecutor implements AlgorithmExecutor {
       }
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || whatChanged,
@@ -1301,7 +1301,7 @@ export class HeapExecutor implements AlgorithmExecutor {
       affected.push(id);
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Heap Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || `Executed ${opType}`,
@@ -1442,7 +1442,7 @@ export class DijkstraExecutor implements AlgorithmExecutor {
       calc = `dist[${ent.label}] = ${ent.properties.distance}`;
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Relaxation Step ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || `Relaxed edges leading to ${ent?.label}.`,
@@ -1526,7 +1526,7 @@ export class GenericConceptualExecutor implements AlgorithmExecutor {
       affected.push(entId);
     }
 
-    const nextIndex = state.stateIndex + 1;
+    const nextIndex = (state.index ?? 0) + 1;
     const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
       name: ctx?.aiNarrative?.title || `Transition ${nextIndex}`,
       description: ctx?.aiNarrative?.explanation || `Evolved conceptual state.`,

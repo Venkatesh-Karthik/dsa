@@ -10,11 +10,11 @@ import "./AppSidebar.scss";
 const TutorSidebarPanel = () => {
   return (
     <div className="app-sidebar-panel">
-      <div className="app-sidebar-panel__eyebrow">Cognora Tutor</div>
+      <div className="app-sidebar-panel__eyebrow">Smart Zero Tutor</div>
       <h3 className="app-sidebar-panel__title">Ask. See. Understand.</h3>
       <p className="app-sidebar-panel__text">
         Open the tutor to turn any question into a visual walkthrough on the
-        canvas. Cognora keeps each step on the board so you can trace the full
+        canvas. Smart Zero keeps each step on the board so you can trace the full
         idea from start to finish.
       </p>
       <div className="app-sidebar-panel__list" aria-label="Tutor tips">
@@ -43,7 +43,7 @@ const CanvasSidebarPanel = () => {
       </h3>
       <p className="app-sidebar-panel__text">
         The canvas stays primary. Pan, zoom, select, draw, and annotate
-        naturally while Cognora adds lesson steps in a vertical flow below the
+        naturally while Smart Zero adds lesson steps in a vertical flow below the
         current one.
       </p>
       <div className="app-sidebar-panel__list" aria-label="Canvas guidance">

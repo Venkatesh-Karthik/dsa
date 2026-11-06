@@ -26,12 +26,12 @@ export class TeachingIntentMismatchError extends ProviderError {
     received: Record<string, any>;
     reason: string;
   }) {
-    super(
-      `Teaching plan integrity check failed: ${details.reason}`,
-      502,
-      "TEACHING_INTENT_MISMATCH",
+    super(`Teaching plan integrity check failed: ${details.reason}`, {
+      code: "LESSON_SEMANTIC_ERROR",
+      statusCode: 502,
+      retryable: false,
       details,
-    );
+    });
     this.name = "TeachingIntentMismatchError";
     this.expected = details.expected;
     this.received = details.received;

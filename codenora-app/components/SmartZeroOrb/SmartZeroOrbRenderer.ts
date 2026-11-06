@@ -16,7 +16,7 @@ import {
   COGNORA_PALETTE,
   type OrbBaseState,
   type OrbShaderUniforms,
-} from "./CognoraOrbState";
+} from "./SmartZeroOrbState";
 
 const VERTEX_SHADER_SOURCE = `
 attribute vec2 a_position;

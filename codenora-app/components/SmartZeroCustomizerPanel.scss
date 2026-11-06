@@ -1,0 +1,566 @@
+/**
+ * Cognora Customizer Panel — True Liquid Glass Studio
+ *
+ * Direct physical glass foundations matching Cognora Stage tokens:
+ * - Specular refraction rims and multi-layered ambient diffuse shadows
+ * - Generous, airy spacing without vertical cramping
+ * - High-clarity typography scale strictly derived from Inter tokens
+ * - Translucent glass segmented controls and SVG iconography
+ */
+
+.cognora-customizer-panel {
+  position: absolute;
+  left: calc(100% + 14px);
+  top: 0;
+  width: 320px;
+  max-height: min(580px, calc(100vh - 160px));
+  overflow-y: auto;
+  overflow-x: hidden;
+
+  /* True Physical Liquid Glass Surface */
+  background: var(--cognora-glass-surface-strong);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  border: 1px solid var(--cognora-glass-border);
+  border-bottom-color: var(--cognora-glass-border-dark);
+  border-right-color: var(--cognora-glass-border-dark);
+  box-shadow: var(--cognora-glass-shadow-floating),
+    var(--cognora-glass-highlight);
+  border-radius: 22px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 60;
+  color: #0f172a;
+  font-family: var(--cognora-font-sans, "Inter", sans-serif);
+  animation: cognoraCustomizerEnter 0.22s var(--cognora-liquid-ease);
+  user-select: none;
+
+  &::-webkit-scrollbar {
+    width: 4px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 4px;
+  }
+
+  /* Header */
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 6px;
+  }
+
+  &__title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #0f172a;
+    letter-spacing: -0.015em;
+  }
+
+  &__close-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 0.4);
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.16s var(--cognora-liquid-ease);
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.85);
+      color: #0f172a;
+      transform: scale(1.08);
+      box-shadow: var(--cognora-glass-shadow-sm);
+    }
+
+    &:active {
+      transform: scale(0.95);
+    }
+  }
+
+  /* Selection Banner (Top Glass Capsule) */
+  &__selection-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: rgba(37, 99, 235, 0.08);
+    border: 1px solid rgba(37, 99, 235, 0.22);
+    border-radius: 14px;
+    gap: 8px;
+    animation: selectionBannerSlide 0.18s var(--cognora-liquid-ease);
+  }
+
+  &__selection-info {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--cognora-accent, #2563eb);
+    letter-spacing: -0.01em;
+
+    .selection-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--cognora-accent, #2563eb);
+      box-shadow: 0 0 6px rgba(37, 99, 235, 0.6);
+    }
+  }
+
+  &__selection-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+
+    button {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.7);
+      background: rgba(255, 255, 255, 0.65);
+      color: #334155;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.14s ease;
+
+      &:hover {
+        background: #ffffff;
+        color: var(--cognora-accent, #2563eb);
+        transform: translateY(-1px);
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+      }
+
+      &.danger:hover {
+        color: #dc2626;
+        border-color: rgba(220, 38, 38, 0.3);
+      }
+    }
+  }
+
+  /* Navigation Tabs */
+  &__tabs {
+    display: flex;
+    background: rgba(15, 23, 42, 0.045);
+    padding: 3px;
+    border-radius: 13px;
+    gap: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+  }
+
+  &__tab-btn {
+    flex: 1;
+    padding: 6px 4px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #475569;
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.16s var(--cognora-liquid-ease);
+    text-align: center;
+    white-space: nowrap;
+
+    &:hover {
+      color: #0f172a;
+      background: rgba(255, 255, 255, 0.35);
+    }
+
+    &.active {
+      background: var(--cognora-glass-surface-hover, rgba(255, 255, 255, 0.85));
+      color: var(--cognora-accent, #2563eb);
+      font-weight: 600;
+      border-color: var(--cognora-glass-border);
+      box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.08),
+        inset 0 1px 1px 0 rgba(255, 255, 255, 0.95);
+    }
+  }
+
+  /* Body Content */
+  &__content {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  /* Section Block */
+  &__section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  &__section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  &__section-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #64748b;
+  }
+
+  &__section-val {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Color Swatches Row */
+  &__swatches-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 2px 0;
+  }
+
+  &__swatch {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    cursor: pointer;
+    position: relative;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12),
+      0 2px 5px rgba(15, 23, 42, 0.04);
+    transition: transform 0.16s var(--cognora-liquid-ease),
+      box-shadow 0.16s ease;
+
+    &:hover {
+      transform: scale(1.16);
+      z-index: 2;
+    }
+
+    &.active {
+      transform: scale(1.12);
+      box-shadow: 0 0 0 2.5px #ffffff,
+        0 0 0 4.5px var(--cognora-accent, #2563eb),
+        0 3px 8px rgba(37, 99, 235, 0.25);
+      z-index: 3;
+    }
+
+    &.transparent {
+      background: repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%) 50% /
+        8px 8px !important;
+    }
+  }
+
+  &__custom-picker-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    position: relative;
+    border: 1.5px dashed #94a3b8;
+    background: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.6),
+      rgba(240, 246, 255, 0.4)
+    );
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.16s var(--cognora-liquid-ease);
+
+    &:hover {
+      border-color: var(--cognora-accent, #2563eb);
+      transform: scale(1.15);
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.2);
+    }
+
+    input[type="color"] {
+      position: absolute;
+      inset: -5px;
+      width: 40px;
+      height: 40px;
+      opacity: 0;
+      cursor: pointer;
+    }
+  }
+
+  /* Segmented Glass Controls */
+  &__segmented {
+    display: flex;
+    background: rgba(15, 23, 42, 0.045);
+    padding: 2.5px;
+    border-radius: 11px;
+    gap: 2.5px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+  }
+
+  &__seg-btn {
+    flex: 1;
+    padding: 5.5px 3px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #475569;
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.16s var(--cognora-liquid-ease);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+
+    &:hover {
+      color: #0f172a;
+      background: rgba(255, 255, 255, 0.4);
+    }
+
+    &.active {
+      background: var(--cognora-glass-surface-hover, rgba(255, 255, 255, 0.85));
+      color: var(--cognora-accent, #2563eb);
+      font-weight: 600;
+      border-color: var(--cognora-glass-border);
+      box-shadow: 0 2px 7px -2px rgba(15, 23, 42, 0.08),
+        inset 0 1px 1px 0 rgba(255, 255, 255, 0.95);
+    }
+  }
+
+  /* Line Preview in Segmented Button */
+  &__line-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 12px;
+  }
+
+  /* Opacity Slider Container */
+  &__slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(15, 23, 42, 0.04);
+    padding: 7px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+
+    input[type="range"] {
+      flex: 1;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(148, 163, 184, 0.35);
+      outline: none;
+      accent-color: var(--cognora-accent, #2563eb);
+      cursor: pointer;
+    }
+  }
+
+  &__opacity-pill {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #0f172a;
+    min-width: 36px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__chips-row {
+    display: flex;
+    gap: 5px;
+  }
+
+  &__chip {
+    flex: 1;
+    padding: 4px 0;
+    font-size: 11px;
+    font-weight: 500;
+    color: #64748b;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.4);
+    cursor: pointer;
+    transition: all 0.14s ease;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.8);
+      color: #0f172a;
+    }
+
+    &.active {
+      background: #ffffff;
+      border-color: var(--cognora-accent, #2563eb);
+      color: var(--cognora-accent, #2563eb);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+    }
+  }
+
+  /* Tools Grid (Shapes Tab) */
+  &__tools-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 7px;
+  }
+
+  &__tool-card {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 12px;
+    border-radius: 13px;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 0.45);
+    color: #334155;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.16s var(--cognora-liquid-ease);
+
+    &:hover {
+      background: #ffffff;
+      border-color: rgba(37, 99, 235, 0.35);
+      color: var(--cognora-accent, #2563eb);
+      transform: translateY(-1px);
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.06);
+    }
+
+    &.active {
+      background: var(--cognora-accent-light, rgba(239, 246, 255, 0.9));
+      border-color: var(--cognora-accent, #2563eb);
+      color: var(--cognora-accent, #2563eb);
+      font-weight: 600;
+      box-shadow: 0 2px 7px rgba(37, 99, 235, 0.15);
+    }
+  }
+
+  /* Dark mode overrides */
+  .excalidraw.theme--dark & {
+    background: rgba(17, 24, 39, 0.88);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #f1f5f9;
+    box-shadow: 0 24px 48px -8px rgba(0, 0, 0, 0.6),
+      inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.12);
+
+    &__title {
+      color: #f8fafc;
+    }
+
+    &__close-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.12);
+      color: #94a3b8;
+
+      &:hover {
+        background: rgba(255, 255, 255, 0.16);
+        color: #ffffff;
+      }
+    }
+
+    &__tabs,
+    &__segmented,
+    &__slider-wrap {
+      background: rgba(0, 0, 0, 0.35);
+      border-color: rgba(255, 255, 255, 0.08);
+    }
+
+    &__tab-btn,
+    &__seg-btn {
+      color: #94a3b8;
+
+      &:hover {
+        color: #f1f5f9;
+      }
+
+      &.active {
+        background: #1e293b;
+        color: #60a5fa;
+        border-color: rgba(255, 255, 255, 0.12);
+      }
+    }
+
+    &__tool-card {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: rgba(255, 255, 255, 0.08);
+      color: #cbd5e1;
+
+      &:hover {
+        background: #1e293b;
+        color: #60a5fa;
+      }
+
+      &.active {
+        background: rgba(37, 99, 235, 0.25);
+        border-color: #3b82f6;
+        color: #93c5fd;
+      }
+    }
+
+    &__chip {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: rgba(255, 255, 255, 0.08);
+      color: #94a3b8;
+
+      &:hover {
+        background: #1e293b;
+        color: #f1f5f9;
+      }
+
+      &.active {
+        background: #1e293b;
+        border-color: #3b82f6;
+        color: #60a5fa;
+      }
+    }
+
+    &__opacity-pill {
+      color: #f1f5f9;
+    }
+  }
+}
+
+@keyframes cognoraCustomizerEnter {
+  from {
+    opacity: 0;
+    transform: translateX(-12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes selectionBannerSlide {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

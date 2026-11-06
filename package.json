@@ -1,6 +1,6 @@
 {
   "private": true,
-  "name": "codenora-monorepo",
+  "name": "smart-zero-monorepo",
   "packageManager": "yarn@1.22.22",
   "workspaces": [
     "codenora-app",

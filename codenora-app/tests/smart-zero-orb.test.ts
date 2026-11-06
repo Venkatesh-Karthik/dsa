@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-import { OrbPositionManager } from "../components/CognoraOrb/CognoraOrbPosition";
-import { OrbPhysics } from "../components/CognoraOrb/CognoraOrbPhysics";
-import { OrbAudioProcessor } from "../components/CognoraOrb/CognoraOrbAudio";
-import { OrbAccessibilityManager } from "../components/CognoraOrb/CognoraOrbAccessibility";
-import { CognoraOrbController } from "../components/CognoraOrb/CognoraOrbController";
+import { OrbPositionManager } from "../components/SmartZeroOrb/SmartZeroOrbPosition";
+import { OrbPhysics } from "../components/SmartZeroOrb/SmartZeroOrbPhysics";
+import { OrbAudioProcessor } from "../components/SmartZeroOrb/SmartZeroOrbAudio";
+import { OrbAccessibilityManager } from "../components/SmartZeroOrb/SmartZeroOrbAccessibility";
+import {
+  SmartZeroOrbController,
+  CognoraOrbController,
+} from "../components/SmartZeroOrb/SmartZeroOrbController";
 
-import type { ViewportObstacle } from "../components/CognoraOrb/CognoraOrbState";
+import type { ViewportObstacle } from "../components/SmartZeroOrb/SmartZeroOrbState";
 
-describe("Cognora 3D Liquid Glass Voice ORB System", () => {
+describe("Smart Zero 3D Liquid Glass Voice ORB System", () => {
   describe("OrbPositionManager", () => {
     let manager: OrbPositionManager;
 

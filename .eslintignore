@@ -15,3 +15,5 @@ browser_test.py
 test_remaining.js
 inspect_avl.js
 cognora-voice/
+smart-zero-voice/
+**/.venv/

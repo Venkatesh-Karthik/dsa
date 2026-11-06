@@ -21,7 +21,7 @@
  * which serialises its own notifications. Safe to call from React event handlers.
  */
 
-import { CognoraWorldModel } from "./cognora-world-model";
+import type { SmartZeroWorldModel as CognoraWorldModel } from "./smart-zero-world-model";
 import { IntentEngine } from "./intent-engine";
 import {
   TeacherBrain,

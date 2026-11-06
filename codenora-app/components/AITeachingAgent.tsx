@@ -91,9 +91,11 @@ import { SpeechDirector } from "../ai/voice/speech-director";
 import { isVisualDebugEnabled } from "../ai/visual-reasoning/debug-diagnostics";
 
 import {
+  SmartZeroWorldModel,
   CognoraWorldModel,
+  type SmartZeroWorldState,
   type CognoraWorldState,
-} from "../ai/intelligence/cognora-world-model";
+} from "../ai/intelligence/smart-zero-world-model";
 
 import { IntentEngine } from "../ai/intelligence/intent-engine";
 
@@ -113,21 +115,23 @@ import {
   deriveCompactGlimpse,
   estimateGlimpseDimensions,
 } from "./glimpse-extractor";
-import { IconAlert, IconInspect, IconChevronRight } from "./CognoraIcons";
-import { CognoraErrorBoundary } from "./CognoraErrorBoundary";
-import { CognoraCommandPreview } from "./CognoraCommandPreview";
+import { IconAlert, IconInspect, IconChevronRight } from "./SmartZeroIcons";
+import { SmartZeroErrorBoundary, CognoraErrorBoundary } from "./SmartZeroErrorBoundary";
+import { SmartZeroCommandPreview, CognoraCommandPreview } from "./SmartZeroCommandPreview";
 import { SemanticTeachingCallout } from "./SemanticTeachingCallout";
 import {
   computeIntelligentOverlayPosition,
   type ScreenRect,
-} from "./CognoraOverlayPlacement";
+} from "./SmartZeroOverlayPlacement";
 import {
+  SmartZeroConversation,
   CognoraConversation,
   type TeachingRequestState,
-} from "./CognoraConversation";
-import { CognoraZoomControls } from "./CognoraZoomControls";
-import { CognoraToolsPalette } from "./CognoraToolsPalette";
+} from "./SmartZeroConversation";
+import { SmartZeroZoomControls, CognoraZoomControls } from "./SmartZeroZoomControls";
+import { SmartZeroToolsPalette, CognoraToolsPalette } from "./SmartZeroToolsPalette";
 import {
+  SmartZeroContextualPanel,
   CognoraContextualPanel,
   DEFAULT_PANEL_CAPABILITIES,
   type PanelTabType,
@@ -137,15 +141,20 @@ import {
   type ContextMetric,
   type ContextProperty,
   type ContextAction,
-} from "./CognoraContextualPanel";
-import { CognoraTimeline } from "./CognoraTimeline";
-import { CognoraAIComposer } from "./CognoraAIComposer";
+} from "./SmartZeroContextualPanel";
+import { SmartZeroTimeline, CognoraTimeline } from "./SmartZeroTimeline";
+import { SmartZeroAIComposer, CognoraAIComposer } from "./SmartZeroAIComposer";
 import {
+  SmartZeroDrawingToolbar,
   CognoraDrawingToolbar,
   type DrawingToolType,
-} from "./CognoraDrawingToolbar";
-import { CognoraHeader } from "./CognoraHeader";
-import { CognoraVoiceOrb, type VoiceOrbState } from "./CognoraVoiceOrb";
+} from "./SmartZeroDrawingToolbar";
+import { SmartZeroHeader, CognoraHeader } from "./SmartZeroHeader";
+import {
+  SmartZeroVoiceOrb,
+  CognoraVoiceOrb,
+  type VoiceOrbState,
+} from "./SmartZeroVoiceOrb";
 
 import "./AITeachingAgent.scss";
 
@@ -1155,6 +1164,21 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         break;
       case "image":
         excalidrawAPI.setActiveTool({ type: "image" });
+        break;
+      case "diamond":
+        excalidrawAPI.setActiveTool({ type: "diamond" });
+        break;
+      case "line":
+        excalidrawAPI.setActiveTool({ type: "line" });
+        break;
+      case "eraser":
+        excalidrawAPI.setActiveTool({ type: "eraser" });
+        break;
+      case "frame":
+        excalidrawAPI.setActiveTool({ type: "frame" });
+        break;
+      case "laser":
+        excalidrawAPI.setActiveTool({ type: "laser" });
         break;
     }
   };
@@ -3319,6 +3343,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
           activeTool={activeCanvasTool}
           onSelectTool={handleSelectTool}
           onOpenMoreTools={() => setIsToolsPaletteOpen(true)}
+          excalidrawAPI={excalidrawAPI}
         />
       </CognoraErrorBoundary>
 

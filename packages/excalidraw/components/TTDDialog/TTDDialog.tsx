@@ -6,7 +6,7 @@ import { useApp } from "../App";
 import { Dialog } from "../Dialog";
 import { withInternalFallback } from "../hoc/withInternalFallback";
 
-import MermaidToExcalidraw from "./MermaidToExcalidraw";
+import MermaidToSmartZero from "./MermaidToSmartZero";
 import TextToDiagram from "./TextToDiagram";
 import TTDDialogTabs from "./TTDDialogTabs";
 import { TTDDialogTabTriggers } from "./TTDDialogTabTriggers";
@@ -22,6 +22,8 @@ import type {
   TTDPersistenceAdapter,
   TTTDDialog,
 } from "./types";
+
+const MermaidToExcalidraw = MermaidToSmartZero;
 
 export const TTDDialog = (
   props:

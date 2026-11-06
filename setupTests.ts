@@ -124,6 +124,42 @@ vi.mock(
   },
 );
 
+vi.mock(
+  "./packages/excalidraw/fonts/SmartZeroFontFace",
+  async (importOriginal) => {
+    const mod = await importOriginal<
+      typeof import("./packages/excalidraw/fonts/SmartZeroFontFace")
+    >();
+    const SmartZeroFontFaceImpl = mod.SmartZeroFontFace;
+
+    return {
+      ...mod,
+      SmartZeroFontFace: class extends SmartZeroFontFaceImpl {
+        public async fetchFont(url: URL): Promise<ArrayBuffer> {
+          if (!url.toString().startsWith("file://")) {
+            return super.fetchFont(url);
+          }
+
+          // read local assets directly, without running a server
+          const content = await fs.promises.readFile(url);
+          return content.buffer;
+        }
+      },
+      ExcalidrawFontFace: class extends SmartZeroFontFaceImpl {
+        public async fetchFont(url: URL): Promise<ArrayBuffer> {
+          if (!url.toString().startsWith("file://")) {
+            return super.fetchFont(url);
+          }
+
+          // read local assets directly, without running a server
+          const content = await fs.promises.readFile(url);
+          return content.buffer;
+        }
+      },
+    };
+  },
+);
+
 // ReactDOM is located inside index.tsx file
 // as a result, we need a place for it to render into
 const element = document.createElement("div");

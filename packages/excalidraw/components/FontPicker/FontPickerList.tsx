@@ -46,7 +46,7 @@ import {
 import { fontPickerKeyHandler } from "./keyboardNavHandlers";
 
 import type { JSX } from "react";
-import type { ExcalidrawFontFace } from "../../fonts/ExcalidrawFontFace";
+import type { SmartZeroFontFace as ExcalidrawFontFace } from "../../fonts/SmartZeroFontFace";
 
 export interface FontDescriptor {
   value: number;

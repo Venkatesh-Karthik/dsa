@@ -6,7 +6,7 @@
  * asymmetric attack/decay smoothing to prevent visual jitter.
  */
 
-import type { AudioBands } from "./CognoraOrbState";
+import type { AudioBands } from "./SmartZeroOrbState";
 import type { AudioAnalyzer } from "../../ai/voice/audio-analyzer";
 
 export class OrbAudioProcessor {
