@@ -536,7 +536,7 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 10000;
+  z-index: var(--zIndex-drag-ghost, var(--sz-layer-system, 3000));
   pointer-events: none;
   will-change: transform;
   // NOTE transform is deliberately not transitioned here (tracks the pointer

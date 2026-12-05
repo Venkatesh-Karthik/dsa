@@ -46,6 +46,7 @@ export function computeLeaderLineGeometry(
   calloutRect: ScreenRect,
   targetRect: ScreenRect,
   placement?: "above" | "below" | "left" | "right" | "floating",
+  obstacles?: ScreenRect[],
 ): LeaderLineGeometry | null {
   // Suppress leader line if callout and target are overlapping
   const isOverlapping = !(
@@ -160,31 +161,64 @@ export function computeLeaderLineGeometry(
   // Angle in degrees towards target
   const arrowAngle = (Math.atan2(dy, dx) * 180) / Math.PI;
 
-  // Generate smooth cubic Bezier path
-  let path = "";
+  // Generate smooth obstacle-aware cubic Bezier path
+  let cp1X = startX;
+  let cp1Y = startY;
+  let cp2X = endX;
+  let cp2Y = endY;
+
   if (effectivePlacement === "above" || effectivePlacement === "below") {
     const deltaY = endY - startY;
-    const cp1X = startX;
-    const cp1Y = startY + deltaY * 0.55;
-    const cp2X = endX;
-    const cp2Y = startY + deltaY * 0.45;
-    path = `M ${Math.round(startX)} ${Math.round(startY)} C ${Math.round(
-      cp1X,
-    )} ${Math.round(cp1Y)}, ${Math.round(cp2X)} ${Math.round(
-      cp2Y,
-    )}, ${Math.round(endX)} ${Math.round(endY)}`;
+    cp1X = startX;
+    cp1Y = startY + deltaY * 0.55;
+    cp2X = endX;
+    cp2Y = startY + deltaY * 0.45;
   } else {
     const deltaX = endX - startX;
-    const cp1X = startX + deltaX * 0.55;
-    const cp1Y = startY;
-    const cp2X = startX + deltaX * 0.45;
-    const cp2Y = endY;
-    path = `M ${Math.round(startX)} ${Math.round(startY)} C ${Math.round(
-      cp1X,
-    )} ${Math.round(cp1Y)}, ${Math.round(cp2X)} ${Math.round(
-      cp2Y,
-    )}, ${Math.round(endX)} ${Math.round(endY)}`;
+    cp1X = startX + deltaX * 0.55;
+    cp1Y = startY;
+    cp2X = startX + deltaX * 0.45;
+    cp2Y = endY;
   }
+
+  // Check if intermediate obstacles intersect the chord; if so, arch smoothly around outside the obstacle envelope
+  if (obstacles && obstacles.length > 0) {
+    const hitObstacles = obstacles.filter((r) => {
+      const segMinX = Math.min(startX, endX) - 6;
+      const segMaxX = Math.max(startX, endX) + 6;
+      const segMinY = Math.min(startY, endY) - 6;
+      const segMaxY = Math.max(startY, endY) + 6;
+      return (
+        r.right >= segMinX &&
+        r.left <= segMaxX &&
+        r.bottom >= segMinY &&
+        r.top <= segMaxY
+      );
+    });
+    if (hitObstacles.length > 0) {
+      let minTop = Infinity;
+      let maxBot = -Infinity;
+      for (const r of hitObstacles) {
+        minTop = Math.min(minTop, r.top);
+        maxBot = Math.max(maxBot, r.bottom);
+      }
+      const archAboveY = Math.max(24, minTop - 44);
+      const archBelowY = maxBot + 44;
+      const distAbove = Math.abs(archAboveY - (startY + endY) / 2);
+      const distBelow = Math.abs(archBelowY - (startY + endY) / 2);
+      const archY = distAbove <= distBelow ? archAboveY : archBelowY;
+      cp1X = startX + (endX - startX) * 0.25;
+      cp2X = startX + (endX - startX) * 0.75;
+      cp1Y = archY;
+      cp2Y = archY;
+    }
+  }
+
+  const path = `M ${Math.round(startX)} ${Math.round(startY)} C ${Math.round(
+    cp1X,
+  )} ${Math.round(cp1Y)}, ${Math.round(cp2X)} ${Math.round(
+    cp2Y,
+  )}, ${Math.round(endX)} ${Math.round(endY)}`;
 
   return {
     startX,

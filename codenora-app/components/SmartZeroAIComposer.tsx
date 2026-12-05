@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 
 import { formatSelectedElementChip } from "../ai/selection-context";
+import { IconClose } from "./SmartZeroIcons";
 
 import {
   SmartZeroCommandPalette,
@@ -320,11 +321,14 @@ export const SmartZeroAIComposer: React.FC<SmartZeroAIComposerProps> = ({
                 border: "none",
                 color: "#166534",
                 cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                padding: "2px",
               }}
               onClick={onClearPendingInteraction}
               title="Dismiss"
             >
-              ✕
+              <IconClose size={12} />
             </button>
           </div>
         </div>
@@ -354,12 +358,14 @@ export const SmartZeroAIComposer: React.FC<SmartZeroAIComposerProps> = ({
               border: "none",
               color: "#1d4ed8",
               cursor: "pointer",
-              fontWeight: 700,
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "2px",
             }}
             onClick={onClearSelectedContext}
             title="Clear focus"
           >
-            ✕
+            <IconClose size={12} />
           </button>
         </div>
       )}

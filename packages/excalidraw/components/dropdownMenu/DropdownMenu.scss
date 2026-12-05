@@ -57,19 +57,22 @@
     }
 
     .dropdown-menu-container {
-      background-color: var(--island-bg-color);
+      background: var(--sz-glass-bg-overlay, var(--island-bg-color));
+      backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
+      -webkit-backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
+      border: 1px solid var(--sz-glass-border-rim, rgba(255, 255, 255, 0.88));
+      border-bottom-color: var(--sz-glass-border-ambient, rgba(148, 163, 184, 0.28));
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 1px;
+      gap: 2px;
 
       box-shadow: var(--box-shadow, var(--shadow-island));
 
       max-height: calc(100svh - var(--editor-container-padding) * 2 - 2.25rem);
 
       @at-root .excalidraw.theme--dark#{&} {
-        box-shadow: var(--box-shadow, var(--shadow-island)),
-          0 0 0 1px rgba(0, 0, 0, 0.15);
+        box-shadow: var(--box-shadow, var(--shadow-island));
       }
     }
 

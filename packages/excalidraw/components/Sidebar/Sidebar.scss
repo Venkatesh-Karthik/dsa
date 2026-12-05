@@ -13,8 +13,11 @@
     padding: 0;
     box-sizing: border-box;
 
-    background-color: var(--sidebar-bg-color);
-    box-shadow: var(--sidebar-shadow);
+    background: var(--sz-glass-bg-elevated, var(--sidebar-bg-color));
+    backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
+    -webkit-backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
+    box-shadow: var(--sz-glass-shadow-lg, var(--sidebar-shadow)),
+      var(--sz-glass-specular-md, inset 0 1px 0 rgba(255, 255, 255, 0.9));
 
     pointer-events: var(--ui-pointerEvents);
 
@@ -22,7 +25,7 @@
     border-radius: 0;
     width: calc(var(--right-sidebar-width) - var(--space-factor) * 2);
 
-    border-left: 1px solid var(--sidebar-border-color);
+    border-left: 1px solid var(--sz-glass-border-rim, var(--sidebar-border-color));
 
     :root[dir="rtl"] & {
       left: 0;

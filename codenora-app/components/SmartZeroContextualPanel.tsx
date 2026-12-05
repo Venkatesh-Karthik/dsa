@@ -1,12 +1,17 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 
 import { IconSparkles } from "./SmartZeroIcons";
 
 import type { CodeContext } from "../ai/visual-dsl";
-import type {
-  CodeArtifact,
-  SupportedLanguage,
+import {
+  CodeArtifactService,
+  type CodeArtifact,
+  type SupportedLanguage,
 } from "../ai/code-generation/code-artifact-service";
+import {
+  SpecializedElementEditor,
+  type SpecializedElementEditorData,
+} from "./SpecializedElementEditor";
 
 export type PanelTabType = "analyze" | "explain" | "code" | "practice";
 
@@ -49,6 +54,15 @@ export interface SelectedEntityIntelligence {
   label: string;
   type?: string;
   role?: string;
+  meaning?: string;
+  learningInsights?: string[];
+  relationships?: Array<{
+    id: string;
+    label: string;
+    direction: "incoming" | "outgoing" | "group" | "parent";
+    relation: string;
+    onNavigate?: () => void;
+  }>;
   quickActions?: SelectedEntityQuickAction[];
 }
 
@@ -138,6 +152,12 @@ export interface SmartZeroContextualPanelProps {
   practiceData?: PracticeModel;
   capabilities?: readonly string[] | string[];
   overlayControls?: OverlayDirectionalControls;
+  specializedEditor?: SpecializedElementEditorData | null;
+  onApplySpecializedEdit?: (
+    semanticId: string,
+    elementType: string,
+    nextProps: Record<string, any>,
+  ) => void;
 }
 
 export type CognoraContextualPanelProps = SmartZeroContextualPanelProps;
@@ -165,6 +185,8 @@ export const SmartZeroContextualPanel: React.FC<
   practiceData,
   capabilities = DEFAULT_PANEL_CAPABILITIES,
   overlayControls,
+  specializedEditor,
+  onApplySpecializedEdit,
 }) => {
   const [internalLanguage, setInternalLanguage] =
     useState<SupportedLanguage>("python");
@@ -187,22 +209,69 @@ export const SmartZeroContextualPanel: React.FC<
   }, [capabilities, activeTab, onTabChange]);
 
   const steps = analyzeData?.stepperSteps ?? [];
-  const hasActiveLesson = steps.length > 0;
+  const hasActiveLesson = steps.length > 0 || Boolean(analyzeData?.selectedEntity) || Boolean(specializedEditor);
   const currentStepNum = steps.findIndex((s) => s.isActive) + 1 || 1;
 
+  // Canonical live code resolution: seamlessly generates language-specific artifact if missing or switched
+  const effectiveArtifact = useMemo(() => {
+    if (
+      codeArtifact &&
+      codeArtifact.language === activeLanguage &&
+      codeArtifact.fullSource &&
+      codeArtifact.fullSource.trim().length > 0
+    ) {
+      return codeArtifact;
+    }
+
+    const rawConcept =
+      codeArtifact?.concept ||
+      analyzeData?.conceptType ||
+      analyzeData?.title ||
+      explainData?.title ||
+      "Algorithm";
+    const operation = analyzeData?.operation || "Execution Step";
+    const activeStepIdx =
+      codeArtifact?.activeStepIndex ?? Math.max(0, currentStepNum - 1);
+    const stepTitles = steps.map((s) => s.title);
+
+    try {
+      return CodeArtifactService.getOrGenerateArtifact({
+        lessonId: codeArtifact?.lessonId || "live-lesson",
+        concept: rawConcept,
+        operation,
+        language: activeLanguage,
+        stepTitles,
+        stepsCount: Math.max(1, steps.length),
+        activeStepIndex: activeStepIdx,
+      });
+    } catch {
+      return codeArtifact || null;
+    }
+  }, [codeArtifact, activeLanguage, analyzeData, explainData, currentStepNum, steps]);
+
   // Active step and code resolution
-  const activeStep = codeArtifact?.stepContexts?.[codeArtifact.activeStepIndex];
+  const activeStep =
+    effectiveArtifact?.stepContexts?.[effectiveArtifact.activeStepIndex];
   const stepSnippet = activeStep?.snippet;
   const fullCode =
-    codeArtifact?.fullSource || codeContext?.code || codeSolution?.code;
+    effectiveArtifact?.fullSource || codeContext?.code || codeSolution?.code;
+
+  const fallbackCode = useMemo(() => {
+    try {
+      return CodeArtifactService.getOrGenerateArtifact({
+        lessonId: "smart-zero-default",
+        concept: analyzeData?.title || "Algorithm",
+        language: activeLanguage,
+      }).fullSource;
+    } catch {
+      return `# Smart Zero Code Inspector (${activeLanguage})\n# Visual lesson implementation ready.`;
+    }
+  }, [activeLanguage, analyzeData?.title]);
 
   const activeCode =
     codeViewMode === "step" && stepSnippet
       ? stepSnippet
-      : fullCode ||
-        (hasActiveLesson
-          ? "# Code implementation for active lesson step"
-          : "# Smart Zero Code Inspector\n# Ask a DSA question below to view algorithm implementations and live highlights.");
+      : fullCode || fallbackCode;
 
   const highlightLines =
     codeViewMode === "full"
@@ -424,8 +493,84 @@ export const SmartZeroContextualPanel: React.FC<
                           </button>
                         ))}
                       </div>
+                      {analyzeData.selectedEntity.meaning && (
+                        <p
+                          style={{
+                            margin: "8px 0 0",
+                            fontSize: "12px",
+                            color: "#334155",
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          {analyzeData.selectedEntity.meaning}
+                        </p>
+                      )}
+                      {analyzeData.selectedEntity.learningInsights &&
+                        analyzeData.selectedEntity.learningInsights.length > 0 && (
+                          <ul
+                            style={{
+                              margin: "6px 0 0",
+                              paddingLeft: "16px",
+                              fontSize: "11px",
+                              color: "#475569",
+                            }}
+                          >
+                            {analyzeData.selectedEntity.learningInsights.map((ins, i) => (
+                              <li key={i}>{ins}</li>
+                            ))}
+                          </ul>
+                        )}
+                      {analyzeData.selectedEntity.relationships &&
+                        analyzeData.selectedEntity.relationships.length > 0 && (
+                          <div
+                            style={{
+                              marginTop: "8px",
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: "4px",
+                            }}
+                          >
+                            {analyzeData.selectedEntity.relationships.map((rel) => (
+                              <button
+                                key={`${rel.direction}-${rel.id}`}
+                                type="button"
+                                onClick={rel.onNavigate}
+                                style={{
+                                  background: "#eff6ff",
+                                  border: "1px solid #bfdbfe",
+                                  borderRadius: "999px",
+                                  padding: "2px 8px",
+                                  fontSize: "10px",
+                                  color: "#1d4ed8",
+                                  cursor: rel.onNavigate ? "pointer" : "default",
+                                }}
+                                title={`Navigate to ${rel.label}`}
+                              >
+                                {rel.relation}: {rel.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                     </div>
                   )}
+
+                {/* Specialized Visual Element Interactive Editor */}
+                {specializedEditor && onApplySpecializedEdit && (
+                  <div
+                    style={{
+                      background: "#ffffff",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: "12px",
+                      padding: "12px",
+                      marginBottom: "12px",
+                    }}
+                  >
+                    <SpecializedElementEditor
+                      editorData={specializedEditor}
+                      onApplyEdit={onApplySpecializedEdit}
+                    />
+                  </div>
+                )}
 
                 {/* Dynamic Contextual Metrics Grid */}
                 {analyzeData?.metrics && analyzeData.metrics.length > 0 && (
@@ -947,7 +1092,7 @@ export const SmartZeroContextualPanel: React.FC<
                           lang === "cpp"
                             ? "C++"
                             : lang === "javascript"
-                            ? "JS"
+                            ? "JavaScript"
                             : lang === "python"
                             ? "Python"
                             : "Java";

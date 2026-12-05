@@ -22,22 +22,28 @@
   --input-border-color: #{$color-gray-4};
   --input-hover-bg-color: #{$color-gray-1};
   --input-label-color: #{$color-gray-7};
-  --island-bg-color: #ffffff;
-  --island-bg-color-alt: #fff;
+  --island-bg-color: var(--sz-glass-bg-elevated, rgba(255, 255, 255, 0.84));
+  --island-bg-color-alt: rgba(248, 251, 255, 0.72);
   --keybinding-color: var(--color-gray-40);
   --link-color: #{$color-blue-7};
   --link-color-hover: #{$color-blue-8};
   --link-color-active: #{$color-blue-2};
-  --overlay-bg-color: #{color.adjust(#fff, $alpha: -0.12)};
-  --popup-bg-color: var(--island-bg-color);
-  --popup-secondary-bg-color: #{$color-gray-1};
-  --popup-text-color: #000;
+  --overlay-bg-color: var(--sz-glass-bg-overlay, rgba(255, 255, 255, 0.88));
+  --popup-bg-color: var(--sz-glass-bg-overlay, rgba(255, 255, 255, 0.88));
+  --popup-secondary-bg-color: rgba(241, 245, 249, 0.68);
+  --popup-text-color: #0f172a;
   --popup-text-inverted-color: #fff;
   --select-highlight-color: #{$color-blue-5};
-  --shadow-island: 0px 0px 1px 0px rgba(0, 0, 0, 0.17),
-    0px 0px 3px 0px rgba(0, 0, 0, 0.08), 0px 7px 14px 0px rgba(0, 0, 0, 0.05);
-  --shadow-island-stronger: 0px 0px 1px 0px rgba(0, 0, 0, 0.17),
-    0px 0px 3px 0px rgba(0, 0, 0, 0.08), 0px 7px 14px 0px rgb(0 0 0 / 18%);
+  --shadow-island: var(
+    --sz-glass-shadow-md,
+    0 14px 32px -6px rgba(15, 23, 42, 0.1)
+  ),
+    var(--sz-glass-specular-md, inset 0 1px 0 rgba(255, 255, 255, 0.9));
+  --shadow-island-stronger: var(
+    --sz-glass-shadow-lg,
+    0 22px 48px -8px rgba(15, 23, 42, 0.14)
+  ),
+    var(--sz-glass-specular-lg, inset 0 1.5px 1px rgba(255, 255, 255, 0.95));
 
   --button-hover-bg: var(--color-surface-high);
   --button-active-bg: var(--color-surface-high);
@@ -202,12 +208,12 @@
     --input-border-color: #2e2e2e;
     --input-hover-bg-color: #181818;
     --input-label-color: #{$color-gray-2};
-    --island-bg-color: #232329;
-    --island-bg-color-alt: hsl(240, 12%, 12%);
+    --island-bg-color: var(--sz-glass-bg-elevated, rgba(30, 41, 59, 0.8));
+    --island-bg-color-alt: rgba(15, 23, 42, 0.72);
     --keybinding-color: var(--color-gray-60);
     --link-color: #{$color-blue-4};
-    --overlay-bg-color: #{color.adjust($color-gray-8, $alpha: -0.88)};
-    --popup-secondary-bg-color: #222;
+    --overlay-bg-color: var(--sz-glass-bg-overlay, rgba(30, 41, 59, 0.86));
+    --popup-secondary-bg-color: rgba(30, 41, 59, 0.65);
     --popup-text-color: #{$color-gray-4};
     --popup-text-inverted-color: #2c2c2c;
     --select-highlight-color: #{$color-blue-4};

@@ -3,15 +3,19 @@
     $closeButtonSize: 1.2rem;
     $closeButtonPadding: 0.4rem;
 
-    animation: Toast-fade-in 0.5s;
+    animation: Toast-fade-in 0.25s var(--sz-ease-liquid, ease-out);
     min-width: 220px;
     max-width: min(360px, calc(100vw - 32px));
-    border-radius: var(--border-radius-lg);
-    border: 1px solid var(--default-border-color);
-    background-color: var(--island-bg-color);
-    color: var(--text-primary-color);
+    border-radius: var(--sz-radius-md, var(--border-radius-lg));
+    border: 1px solid var(--sz-glass-border-rim, var(--default-border-color));
+    border-bottom-color: var(--sz-glass-border-ambient, var(--default-border-color));
+    background: var(--sz-glass-bg-overlay, var(--island-bg-color));
+    backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
+    -webkit-backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
+    color: var(--sz-text-primary, var(--text-primary-color));
     padding: 0.5rem 0.75rem;
-    box-shadow: 0 0 0 1px var(--color-surface-lowest);
+    box-shadow: var(--sz-glass-shadow-md, 0 14px 32px rgba(15, 23, 42, 0.12)),
+      var(--sz-glass-specular-sm, inset 0 1px 0 rgba(255, 255, 255, 0.85));
     box-sizing: border-box;
     cursor: default;
     pointer-events: none;

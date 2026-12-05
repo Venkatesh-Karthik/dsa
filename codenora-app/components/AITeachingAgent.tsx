@@ -23,6 +23,7 @@ import React, {
   useMemo,
 } from "react";
 
+import { CaptureUpdateAction } from "@excalidraw/element";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 
 import {
@@ -30,10 +31,53 @@ import {
   getExistingDslIds,
   clearAIOrLessonElements,
 } from "../ai/ai-canvas";
+import { countAuthoritativeVisibleEntities } from "../ai/scene-state";
+import { isInternalIdentifierText } from "../ai/visual-reasoning/text-sanitizer";
+import { insertVisualElementToCanvas } from "../ai/visual-elements/canvas-element-inserter";
+import { VisualElementRegistry } from "../ai/visual-elements/element-registry";
+import {
+  syncCanvasChangesToSemanticModel,
+  applySpecializedElementEdit,
+  getSemanticKey,
+  persistActiveLessonSession,
+  loadSavedLessonSession,
+  clearSavedLessonSession,
+  applyManualOverridesToTimelineAndModel,
+  type ManualCanvasOverrides,
+} from "../ai/canvas-semantic-sync";
+import type { SpecializedElementEditorData } from "./SpecializedElementEditor";
+import {
+  groupElements,
+  ungroupElements,
+  alignElements,
+  distributeElements,
+  reorderLayers,
+  setElementsLocked,
+  duplicateElements,
+  deleteElements,
+} from "../ai/canvas-manipulation/canvas-manipulation-engine";
+import {
+  inspectCanvasSelection,
+  navigateToRelatedElement,
+} from "../ai/inspector/contextual-inspector-engine";
+import {
+  applyZoomToFit,
+  applyZoomToSelection,
+  resetCanvasViewport,
+} from "../ai/canvas-performance/viewport-and-scalability";
 import {
   requestTeachingExplanation,
   getMockTeachingResponse,
+  createClientProgressiveExecutor,
 } from "../ai/ai-service";
+import {
+  ProgressiveGenerationOrchestrator,
+  loadGenerationSession,
+  clearGenerationSession,
+  isSessionResumable,
+  type GenerationProgressEvent,
+  type GenerationSessionState,
+} from "../ai/progressive";
 import { TeachingServiceError } from "../ai/teaching-contract";
 import {
   createSemanticSnapshot,
@@ -206,6 +250,7 @@ export { getMockTeachingResponse };
 
 export interface AITeachingAgentProps {
   excalidrawAPI: ExcalidrawImperativeAPI;
+  hideHeader?: boolean;
 }
 
 export interface TransformationLesson {
@@ -239,6 +284,7 @@ export interface ChatMessage {
 
 export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
   excalidrawAPI,
+  hideHeader = false,
 }) => {
   const rootContainerRef = useRef<HTMLDivElement>(null);
 
@@ -254,6 +300,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
   const [isContextualPanelOpen, setIsContextualPanelOpen] = useState(false);
   const [contextualTab, setContextualTab] = useState<PanelTabType>("analyze");
   const [isToolsPaletteOpen, setIsToolsPaletteOpen] = useState(false);
+  const [palettePresentationMode, setPalettePresentationMode] = useState<"bottom-drawer" | "centered">("bottom-drawer");
   const [isCanvasStudioOpen, setIsCanvasStudioOpen] = useState(false);
   const [selectedCodeLanguage, setSelectedCodeLanguage] =
     useState<SupportedLanguage>("python");
@@ -277,6 +324,14 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
   transformationLessonRef.current = transformationLesson;
   const [authoritativeModel, setAuthoritativeModel] =
     useState<AuthoritativeSemanticModel | null>(null);
+  const authoritativeModelRef = useRef<AuthoritativeSemanticModel | null>(
+    authoritativeModel,
+  );
+  authoritativeModelRef.current = authoritativeModel;
+  const previousCanvasElementsRef = useRef<readonly any[]>([]);
+  const isSyncingCanvasRef = useRef(false);
+  const hasAttemptedSessionRestoreRef = useRef(false);
+  const [canvasEditRevision, setCanvasEditRevision] = useState(0);
   const [isLessonPlaying, setIsLessonPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
 
@@ -309,6 +364,13 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
   const currentAbortControllerRef = useRef<AbortController | null>(null);
   const currentRequestIdRef = useRef<string | null>(null);
   const lastFailedPromptRef = useRef<string | null>(null);
+  const [generationProgress, setGenerationProgress] =
+    useState<GenerationProgressEvent | null>(null);
+  const [resumableSession, setResumableSession] =
+    useState<GenerationSessionState | null>(null);
+  const progressiveOrchestratorRef =
+    useRef<ProgressiveGenerationOrchestrator | null>(null);
+  const hasCheckedResumableSessionRef = useRef(false);
   const handleSubmitRef = useRef<
     (promptText: string, userAction?: string) => Promise<void>
   >(async () => {});
@@ -669,6 +731,86 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     };
   }, []);
 
+  const lastViewportRef = useRef<{ width: number; height: number; panelOpen: boolean } | null>(null);
+
+  const getCanvasViewportConstraints = useCallback(() => {
+    const doc = getOwnerDoc();
+    const win = doc.defaultView;
+    const rect = rootContainerRef.current?.getBoundingClientRect();
+    const appState = excalidrawAPI?.getAppState?.();
+    const viewportWidth =
+      (rect && rect.width > 0 ? rect.width : 0) ||
+      appState?.width ||
+      win?.innerWidth ||
+      1280;
+    const viewportHeight =
+      (rect && rect.height > 0 ? rect.height : 0) ||
+      appState?.height ||
+      win?.innerHeight ||
+      800;
+
+    return {
+      viewportWidth,
+      viewportHeight,
+      topInset: Math.min(120, Math.round(viewportHeight * 0.14)),
+      bottomInset: Math.min(220, Math.round(viewportHeight * 0.24)),
+      leftInset: isCanvasStudioOpen
+        ? Math.min(340, Math.round(viewportWidth * 0.26))
+        : 72,
+      rightInset: isContextualPanelOpen
+        ? Math.min(360, Math.round(viewportWidth * 0.28))
+        : 24,
+    };
+  }, [getOwnerDoc, excalidrawAPI, isCanvasStudioOpen, isContextualPanelOpen]);
+
+  // Recompute overlay tracking & adapt active timeline layout on container or window resize
+  useEffect(() => {
+    const win = getOwnerDoc().defaultView || window;
+    let resizeTimer: number | null = null;
+
+    const triggerResponsiveReflow = () => {
+      setViewportVersion((v) => v + 1);
+      if (resizeTimer !== null) {
+        win.clearTimeout(resizeTimer);
+      }
+      resizeTimer = win.setTimeout(() => {
+        const ctrl = playbackControllerRef.current;
+        if (!ctrl || ctrl.getStatus() === "PLAYING" || ctrl.getStatus() === "TRANSITIONING") {
+          return;
+        }
+        const vp = getCanvasViewportConstraints();
+        const prev = lastViewportRef.current;
+        const dw = prev ? Math.abs(vp.viewportWidth - prev.width) : 999;
+        const dh = prev ? Math.abs(vp.viewportHeight - prev.height) : 999;
+        const panelChanged = prev ? prev.panelOpen !== isContextualPanelOpen : true;
+        if (dw >= 48 || dh >= 48 || panelChanged) {
+          lastViewportRef.current = {
+            width: vp.viewportWidth,
+            height: vp.viewportHeight,
+            panelOpen: isContextualPanelOpen,
+          };
+          ctrl.updateViewportConstraints(vp);
+        }
+      }, 180);
+    };
+
+    win.addEventListener("resize", triggerResponsiveReflow);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && rootContainerRef.current) {
+      observer = new ResizeObserver(triggerResponsiveReflow);
+      observer.observe(rootContainerRef.current);
+    }
+
+    return () => {
+      win.removeEventListener("resize", triggerResponsiveReflow);
+      observer?.disconnect();
+      if (resizeTimer !== null) {
+        win.clearTimeout(resizeTimer);
+      }
+    };
+  }, [getOwnerDoc, getCanvasViewportConstraints, isContextualPanelOpen]);
+
   // Sync canvas zoom and active tool
   useEffect(() => {
     if (!excalidrawAPI || excalidrawAPI.isDestroyed) {
@@ -678,6 +820,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     try {
       const initialElements = excalidrawAPI.getSceneElements();
       previousSnapshotRef.current = createSemanticSnapshot(initialElements);
+      previousCanvasElementsRef.current = initialElements;
       const appState = excalidrawAPI.getAppState();
       if (appState?.zoom?.value) {
         setZoomValue(appState.zoom.value);
@@ -717,13 +860,53 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       const playbackStatus = playbackControllerRef.current?.getStatus();
       if (
         isApplyingVisualsRef.current ||
+        isSyncingCanvasRef.current ||
         playbackStatus === "TRANSITIONING" ||
         playbackStatus === "PLAYING"
       ) {
         if (elements && elements.length > 0) {
           previousSnapshotRef.current = createSemanticSnapshot(elements);
+          previousCanvasElementsRef.current = elements;
         }
         return;
+      }
+
+      // Two-Way Synchronization: sync manual canvas edits (move, resize, text, style,
+      // delete, add, connector bindings, specialized visualProps, and undo/redo)
+      // back into the authoritative semantic state & manualOverrides ledger.
+      if (elements) {
+        const syncRes = syncCanvasChangesToSemanticModel({
+          currentElements: elements,
+          previousElements: previousCanvasElementsRef.current,
+          timeline: transformationLessonRef.current?.timeline,
+          authoritativeModel: authoritativeModelRef.current,
+          currentIndex:
+            transformationLessonRef.current?.currentTransformationIndex ?? 0,
+        });
+        if (syncRes.stampedElements) {
+          isSyncingCanvasRef.current = true;
+          try {
+            excalidrawAPI.updateScene({
+              elements: syncRes.stampedElements as any,
+              captureUpdate: CaptureUpdateAction.NEVER,
+            });
+            previousCanvasElementsRef.current = syncRes.stampedElements;
+          } finally {
+            isSyncingCanvasRef.current = false;
+          }
+        } else {
+          previousCanvasElementsRef.current = elements;
+        }
+        if (syncRes.changed) {
+          setCanvasEditRevision((v) => v + 1);
+          persistActiveLessonSession(getOwnerDoc().defaultView, {
+            lesson: transformationLessonRef.current?.lesson ?? null,
+            currentIndex:
+              transformationLessonRef.current?.currentTransformationIndex ?? 0,
+            elements: syncRes.stampedElements || elements,
+            overrides: syncRes.overrides,
+          });
+        }
       }
 
       // Non-playback zoom sync is now handled in the viewport tracking block above
@@ -863,25 +1046,31 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     lesson: VisualLesson,
     options: { messageId: string; topic?: string; prompt?: string },
     initialIndex = 0,
+    restoredOverrides?: ManualCanvasOverrides,
   ) => {
     isApplyingVisualsRef.current = true;
     try {
-      // 1. Process question through the universal intelligence engine to build AuthoritativeSemanticModel
+      // 1. Stage & validate the new lesson BEFORE touching the existing canvas or playback controller
+      const activeViewport = getCanvasViewportConstraints();
+      lastViewportRef.current = {
+        width: activeViewport.viewportWidth,
+        height: activeViewport.viewportHeight,
+        panelOpen: isContextualPanelOpen,
+      };
       const processed = UniversalConceptIntelligenceEngine.processQuestion(
         options.prompt || options.topic || lesson.title,
         lesson as any,
+        { viewport: activeViewport },
       );
 
       const model = processed.authoritativeModel;
-      setAuthoritativeModel(model);
 
-      // 2. The authoritative timeline is derived directly from the validated semantic model
-      const timeline = processed.timeline;
-
-      const validation = validateTransformationTimeline(timeline, {
+      // 2. Validate and use the pruned/repaired timeline (never play unvalidated timeline)
+      const validation = validateTransformationTimeline(processed.timeline, {
         prompt: options.prompt || options.topic || lesson.title,
         concept: lesson.concept,
       });
+      const timeline = validation.timeline;
 
       console.log(
         `[COGNORA][LESSON] lessonId=${timeline.lessonId} concept=${timeline.topic} valid=${validation.valid} states=${timeline.states.length} repaired=${validation.repaired} goalSatisfied=${model.goalSatisfaction.satisfied}`,
@@ -891,6 +1080,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         (s) => s.graph && s.graph.entities.size > 0,
       );
       if (
+        !validation.valid ||
         !timeline.states ||
         timeline.states.length === 0 ||
         (!hasAnyEntities &&
@@ -903,15 +1093,30 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         );
       }
 
-      if (!validation.valid && validation.errors.length > 0) {
+      if (validation.warnings.length > 0) {
         console.warn(
-          `[COGNORA][LESSON][VALIDATION] Non-blocking validation notices: ${validation.errors.join(
+          `[COGNORA][LESSON][VALIDATION] Notices: ${validation.warnings.join(
             "; ",
           )}`,
         );
       }
 
-      // 2. Tear down any previous playback controller cleanly without blanking canvas
+      const safeInitialIndex = Math.max(
+        0,
+        Math.min(initialIndex, Math.max(0, timeline.states.length - 1)),
+      );
+      if (restoredOverrides) {
+        applyManualOverridesToTimelineAndModel(
+          timeline,
+          model,
+          restoredOverrides,
+          safeInitialIndex,
+        );
+      }
+
+      setAuthoritativeModel(model);
+
+      // 2b. Validation succeeded — now safely tear down previous playback controller & world state
       const currentCanvas = excalidrawAPI.getSceneElements();
       if (currentCanvas && currentCanvas.length > 0) {
         lastKnownGoodElementsRef.current = currentCanvas;
@@ -919,15 +1124,21 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       if (playbackControllerRef.current) {
         playbackControllerRef.current.destroy();
         playbackControllerRef.current = null;
-        // Intentionally do NOT wipe canvas here: retain visual continuity
       }
+      worldModelRef.current.reset();
+      CodeArtifactService.clearCache();
+      setInspectedActionExplanation(null);
+      setManualOverlayOffset(null);
+      previousOverlayPositionRef.current = null;
+      setIsLessonPlaying(false);
 
       // 3. Create single authoritative LessonPlaybackController
       const controller = new LessonPlaybackController(
         excalidrawAPI,
         timeline,
-        initialIndex,
+        safeInitialIndex,
         voiceEngineRef.current,
+        getCanvasViewportConstraints(),
       );
       controller.setVoiceEnabled(isVoiceEnabledRef.current);
       playbackControllerRef.current = controller;
@@ -995,19 +1206,25 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
 
       if (renderedElements && renderedElements.length > 0) {
         lastKnownGoodElementsRef.current = renderedElements;
+        previousCanvasElementsRef.current = renderedElements;
       }
 
       // 5. Subscribe to state transitions
       controller.subscribe((state) => {
         worldModelRef.current.setCurrentMoment(state.currentIndex);
         worldModelRef.current.updatePlaybackState(state);
-        previousSnapshotRef.current = createSemanticSnapshot(
-          excalidrawAPI.getSceneElements(),
-        );
         const liveElements = excalidrawAPI.getSceneElements();
+        previousSnapshotRef.current = createSemanticSnapshot(liveElements);
+        previousCanvasElementsRef.current = liveElements;
         if (liveElements && liveElements.length > 0) {
           lastKnownGoodElementsRef.current = liveElements;
         }
+        persistActiveLessonSession(getOwnerDoc().defaultView, {
+          lesson: processed.visualLesson || lesson,
+          currentIndex: state.currentIndex,
+          elements: liveElements,
+          overrides: timeline.manualOverrides,
+        });
         setIsLessonPlaying(state.status === "PLAYING");
         setPlaybackSpeed(state.speed);
         setTransformationLesson((prev) => {
@@ -1088,6 +1305,9 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       (window as any).__cognoraToggleInspector = () => {
         setIsContextualPanelOpen((prev) => !prev);
       };
+      (window as any).__cognoraAutoAlign = () => {
+        handleAutoAlign();
+      };
       (window as any).__cognoraToggleTools = () => {
         setIsToolsPaletteOpen((prev) => !prev);
       };
@@ -1099,6 +1319,179 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       };
     }
   }, [excalidrawAPI]);
+
+  // Automatic Session Re-hydration on mount/reload
+  useEffect(() => {
+    if (!excalidrawAPI || excalidrawAPI.isDestroyed) return;
+    if (hasAttemptedSessionRestoreRef.current) return;
+    hasAttemptedSessionRestoreRef.current = true;
+
+    // Never overwrite an active lesson or in-flight request
+    if (
+      transformationLessonRef.current !== null ||
+      activeRequestLockRef.current !== null ||
+      currentRequestIdRef.current !== null
+    ) {
+      return;
+    }
+
+    const win = getOwnerDoc().defaultView;
+    const restored = loadSavedLessonSession(win);
+    if (!restored || !restored.valid) {
+      return;
+    }
+
+    if (restored.lesson) {
+      startTransformationLesson(
+        restored.lesson,
+        {
+          messageId: `restored-${Date.now()}`,
+          topic: restored.lesson.concept || restored.lesson.title,
+          prompt: restored.lesson.title,
+        },
+        restored.currentIndex,
+        restored.manualOverrides,
+      );
+      setIsContextualPanelOpen(true);
+      return;
+    }
+
+    if (restored.elements && restored.elements.length > 0) {
+      const currentElements = excalidrawAPI.getSceneElements();
+      if (!currentElements || currentElements.length === 0) {
+        isSyncingCanvasRef.current = true;
+        try {
+          excalidrawAPI.updateScene({
+            elements: restored.elements as any,
+            captureUpdate: CaptureUpdateAction.NEVER,
+          });
+          previousCanvasElementsRef.current = restored.elements;
+          previousSnapshotRef.current = createSemanticSnapshot(restored.elements);
+          lastKnownGoodElementsRef.current = restored.elements;
+        } finally {
+          isSyncingCanvasRef.current = false;
+        }
+      }
+    }
+  }, [excalidrawAPI, getOwnerDoc]);
+
+  // Check for interrupted progressive generation session without auto-dispatching requests
+  useEffect(() => {
+    if (hasCheckedResumableSessionRef.current) return;
+    hasCheckedResumableSessionRef.current = true;
+    const win = getOwnerDoc().defaultView;
+    const loaded = loadGenerationSession(win);
+    if (loaded?.valid && loaded.session && isSessionResumable(loaded.session)) {
+      setResumableSession(loaded.session);
+    }
+  }, [getOwnerDoc]);
+
+  const handleCancelGeneration = useCallback(() => {
+    progressiveOrchestratorRef.current?.cancel();
+    if (currentAbortControllerRef.current) {
+      currentAbortControllerRef.current.abort();
+      currentAbortControllerRef.current = null;
+    }
+    activeRequestLockRef.current = null;
+    setRequestState("idle");
+  }, []);
+
+  const handleDiscardResumableSession = useCallback(() => {
+    clearGenerationSession(getOwnerDoc().defaultView);
+    setResumableSession(null);
+  }, [getOwnerDoc]);
+
+  const runProgressiveResume = useCallback(
+    async (sessionToResume: GenerationSessionState, failedUnitId?: string) => {
+      if (activeRequestLockRef.current !== null || isTeachingRequestActive) {
+        return;
+      }
+      const reqId = `resume-${Date.now()}`;
+      activeRequestLockRef.current = reqId;
+      currentRequestIdRef.current = reqId;
+      setRequestState("thinking");
+      setErrorMessage(null);
+      setErrorCode(null);
+
+      const abortController = new AbortController();
+      currentAbortControllerRef.current = abortController;
+      const win = getOwnerDoc().defaultView;
+      const orchestrator = new ProgressiveGenerationOrchestrator(
+        createClientProgressiveExecutor({ signal: abortController.signal }),
+        { storageWindow: win },
+      );
+      progressiveOrchestratorRef.current = orchestrator;
+
+      try {
+        const result = failedUnitId
+          ? await orchestrator.retryFailedUnit(sessionToResume, failedUnitId, {
+              signal: abortController.signal,
+              onProgress: (ev) => setGenerationProgress(ev),
+            })
+          : await orchestrator.resume(sessionToResume, undefined, {
+              signal: abortController.signal,
+              onProgress: (ev) => setGenerationProgress(ev),
+            });
+
+        if (result.cancelled) {
+          if (isSessionResumable(result.session)) {
+            setResumableSession(result.session);
+          }
+          setRequestState("idle");
+          activeRequestLockRef.current = null;
+          return;
+        }
+
+        if (!result.success || !result.response) {
+          if (isSessionResumable(result.session)) {
+            setResumableSession(result.session);
+          }
+          setErrorMessage(result.error?.message || "Failed to resume generation.");
+          setErrorCode(
+            result.error?.category === "PROVIDER_TIMEOUT" ? "TIMEOUT" : "NETWORK_ERROR",
+          );
+          setRequestState("error");
+          activeRequestLockRef.current = null;
+          return;
+        }
+
+        setResumableSession(null);
+        setGenerationProgress(null);
+        const lesson = result.response.visualLesson as VisualLesson | undefined;
+        if (lesson) {
+          startTransformationLesson(lesson, {
+            messageId: `resumed-${Date.now()}`,
+            topic: result.response.topic,
+            prompt: sessionToResume.originalPrompt,
+          });
+        }
+        setRequestState("idle");
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+        setRequestState("error");
+      } finally {
+        if (activeRequestLockRef.current === reqId) {
+          activeRequestLockRef.current = null;
+        }
+      }
+    },
+    [getOwnerDoc, isTeachingRequestActive],
+  );
+
+  const handleResumeGeneration = useCallback(() => {
+    if (resumableSession) {
+      runProgressiveResume(resumableSession);
+    }
+  }, [resumableSession, runProgressiveResume]);
+
+  const handleRetryFailedUnit = useCallback(
+    (unitId: string) => {
+      if (resumableSession) {
+        runProgressiveResume(resumableSession, unitId);
+      }
+    },
+    [resumableSession, runProgressiveResume],
+  );
 
   const handleNextTransformation = () => {
     setSelectedPracticeOption(null);
@@ -1240,6 +1633,18 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     }
   };
 
+  const handleInsertVisualElement = useCallback(
+    (elementType: string, coords?: { x: number; y: number }) => {
+      setIsToolsPaletteOpen(false);
+      if (!excalidrawAPI || excalidrawAPI.isDestroyed) {
+        return;
+      }
+      insertVisualElementToCanvas(excalidrawAPI, elementType, coords);
+      excalidrawAPI.setActiveTool({ type: "selection" });
+    },
+    [excalidrawAPI],
+  );
+
   const handleAutoAlign = () => {
     if (!excalidrawAPI || excalidrawAPI.isDestroyed) {
       return;
@@ -1261,7 +1666,11 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       const pos = positions.get(el.id);
       return pos ? { ...el, x: pos.x, y: pos.y } : el;
     });
-    excalidrawAPI.updateScene({ elements: updated as any });
+    excalidrawAPI.updateScene({
+      elements: updated as any,
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    setViewportVersion((v) => v + 1);
   };
 
   const handleUndo = () => {
@@ -1303,6 +1712,147 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     const target = doc.querySelector(".excalidraw-container") || doc.body;
     target.dispatchEvent(event);
   };
+
+  const handleCanvasManipulation = useCallback(
+    (action: string) => {
+      if (!excalidrawAPI || excalidrawAPI.isDestroyed) return;
+      const elements = excalidrawAPI.getSceneElements();
+      const appState = excalidrawAPI.getAppState();
+      const selectedIds = appState?.selectedElementIds || {};
+      let nextElements: readonly any[] = elements;
+      let nextSelected = selectedIds;
+
+      switch (action) {
+        case "group":
+          nextElements = groupElements(elements, selectedIds).elements;
+          break;
+        case "ungroup":
+          nextElements = ungroupElements(elements, selectedIds);
+          break;
+        case "duplicate": {
+          const dup = duplicateElements(elements, selectedIds);
+          nextElements = dup.elements;
+          if (dup.duplicatedIds.length > 0) {
+            nextSelected = Object.fromEntries(dup.duplicatedIds.map((id) => [id, true]));
+          }
+          break;
+        }
+        case "delete":
+          nextElements = deleteElements(elements, selectedIds);
+          nextSelected = {};
+          break;
+        case "lock":
+          nextElements = setElementsLocked(elements, selectedIds, true);
+          break;
+        case "unlock":
+          nextElements = setElementsLocked(elements, selectedIds, false);
+          break;
+        case "bring_forward":
+        case "send_backward":
+        case "bring_to_front":
+        case "send_to_back":
+          nextElements = reorderLayers(elements, selectedIds, action);
+          break;
+        case "align_left":
+          nextElements = alignElements(elements, selectedIds, "left");
+          break;
+        case "align_center_x":
+          nextElements = alignElements(elements, selectedIds, "center_x");
+          break;
+        case "align_right":
+          nextElements = alignElements(elements, selectedIds, "right");
+          break;
+        case "align_top":
+          nextElements = alignElements(elements, selectedIds, "top");
+          break;
+        case "align_bottom":
+          nextElements = alignElements(elements, selectedIds, "bottom");
+          break;
+        case "distribute_horizontal":
+          nextElements = distributeElements(elements, selectedIds, "horizontal");
+          break;
+        case "distribute_vertical":
+          nextElements = distributeElements(elements, selectedIds, "vertical");
+          break;
+        default:
+          return;
+      }
+
+      excalidrawAPI.updateScene({
+        elements: nextElements as any,
+        appState: { selectedElementIds: nextSelected },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+    },
+    [excalidrawAPI],
+  );
+
+  // Global shortcut: Cmd/Ctrl+K opens centered command palette + Phase V manipulation shortcuts
+  useEffect(() => {
+    const doc =
+      rootContainerRef.current?.ownerDocument ||
+      (typeof document !== "undefined" ? document : null);
+    if (!doc) return;
+
+    const handlePaletteKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalettePresentationMode("centered");
+        setIsToolsPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      if (isEditingText) return;
+
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && e.key === "!") {
+        e.preventDefault();
+        applyZoomToFit(excalidrawAPI);
+        return;
+      }
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && e.key === "@") {
+        e.preventDefault();
+        applyZoomToSelection(excalidrawAPI);
+        return;
+      }
+
+      if (!(e.metaKey || e.ctrlKey)) return;
+
+      const k = e.key.toLowerCase();
+      if (k === "0") {
+        e.preventDefault();
+        resetCanvasViewport(excalidrawAPI);
+        setZoomValue(1);
+      } else if (k === "g" && e.shiftKey) {
+        e.preventDefault();
+        handleCanvasManipulation("ungroup");
+      } else if (k === "g") {
+        e.preventDefault();
+        handleCanvasManipulation("group");
+      } else if (k === "d") {
+        e.preventDefault();
+        handleCanvasManipulation("duplicate");
+      } else if (k === "l") {
+        e.preventDefault();
+        handleCanvasManipulation("lock");
+      } else if (e.key === "]") {
+        e.preventDefault();
+        handleCanvasManipulation("bring_forward");
+      } else if (e.key === "[") {
+        e.preventDefault();
+        handleCanvasManipulation("send_backward");
+      }
+    };
+
+    doc.addEventListener("keydown", handlePaletteKey);
+    return () => doc.removeEventListener("keydown", handlePaletteKey);
+  }, [handleCanvasManipulation]);
 
   const handleZoomIn = () => {
     if (!excalidrawAPI || excalidrawAPI.isDestroyed) {
@@ -1415,10 +1965,12 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         playbackControllerRef.current?.destroy();
         playbackControllerRef.current = null;
         setTransformationLesson(null);
+        clearSavedLessonSession(getOwnerDoc().defaultView);
       },
       clear: () => {
         excalidrawAPI?.updateScene({ elements: [] });
         setTransformationLesson(null);
+        clearSavedLessonSession(getOwnerDoc().defaultView);
       },
       openInspectorTab: (tab) => {
         setContextualTab(tab as any);
@@ -1590,7 +2142,11 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     }
 
     // 3e. Teacher Brain Local Decisions (Misconception Detection, Simplify, Why, What-If, Focus, Detours)
+    // Strictly scoped to contextual follow-up questions so a new topic/algorithm request
+    // (e.g. Bubble Sort after Binary Search) never gets intercepted by stale lesson state.
+    const earlyIntent = detectUserIntent(trimmed);
     if (
+      earlyIntent.intent === "follow_up" &&
       transformationLesson &&
       worldModelRef.current.getState().currentMoment
     ) {
@@ -1724,7 +2280,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
           const assistantErrMsg: ChatMessage = {
             id: `assistant-${Date.now()}`,
             role: "assistant",
-            content: `⚠️ ${errorText}`,
+            content: `Error: ${errorText}`,
           };
           setMessages((prev) => [...prev, userMsg, assistantErrMsg]);
           setErrorMessage(errorText);
@@ -1799,6 +2355,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
           } else if (type === "CLEAR") {
             excalidrawAPI?.updateScene({ elements: [] });
             setTransformationLesson(null);
+            clearSavedLessonSession(getOwnerDoc().defaultView);
           }
         }
 
@@ -1852,13 +2409,17 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     }
 
     // 4. Render user message immediately (if not retrying previous message) & clear composer
+    const isFollowUpPrompt =
+      earlyIntent.intent === "follow_up" &&
+      transformationLesson !== null &&
+      Boolean(worldModelRef.current.getState().currentMoment);
     if (userAction !== "user_retry") {
       const userMessage: ChatMessage = {
         id: `user-${Date.now()}`,
         role: "user",
         content: trimmed,
       };
-      if (requestState === "error" || !transformationLesson) {
+      if (!isFollowUpPrompt || requestState === "error" || !transformationLesson) {
         setMessages([userMessage]);
       } else {
         setMessages((prev) => [...prev, userMessage]);
@@ -1899,22 +2460,10 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         transformationLesson !== null &&
         Boolean(worldModelRef.current.getState().currentMoment);
 
-      if (!isContextualFollowUp) {
-        // Request Isolation Invariant:
-        // Tear down previous playback controller cleanly
-        if (playbackControllerRef.current) {
-          playbackControllerRef.current.destroy();
-          playbackControllerRef.current = null;
-        }
-        // Disarm previous lesson state so stale lesson visual/callout states do not linger
-        setTransformationLesson(null);
-        transformationLessonRef.current = null;
-        setAuthoritativeModel(null);
-        setInspectedActionExplanation(null);
-        setManualOverlayOffset(null);
-        // Clear lesson-owned canvas elements immediately
-        clearAIOrLessonElements(excalidrawAPI);
-      }
+      // Staged Generation Invariant:
+      // Preserve the active lesson, playback controller, world model, and canvas
+      // while the new request is in flight. Replacement happens only after the
+      // new response is received and validated.
 
       const tReqBuildStart = performance.now();
       const existingDslIds = isContextualFollowUp
@@ -1940,18 +2489,78 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         )}\n\nLearner Question: ${trimmed}`;
       }
 
-      const response = await requestTeachingExplanation(
-        {
-          prompt: promptToSend,
-          context: requestContext,
-          requestId,
-          generationId,
-          userAction,
-        },
-        {
-          signal: abortController.signal,
-        },
-      );
+      let response: any;
+      if (isContextualFollowUp) {
+        response = await requestTeachingExplanation(
+          {
+            prompt: promptToSend,
+            context: requestContext,
+            requestId,
+            generationId,
+            userAction,
+          },
+          {
+            signal: abortController.signal,
+          },
+        );
+      } else {
+        setGenerationProgress(null);
+        const orchestrator = new ProgressiveGenerationOrchestrator(
+          createClientProgressiveExecutor({ signal: abortController.signal }),
+          { storageWindow: getOwnerDoc().defaultView },
+        );
+        progressiveOrchestratorRef.current = orchestrator;
+        const orchResult = await orchestrator.run(
+          {
+            prompt: promptToSend,
+            context: requestContext,
+            requestId,
+            generationId,
+            userAction,
+          },
+          {
+            signal: abortController.signal,
+            sessionId: generationId,
+            onProgress: (ev) => setGenerationProgress(ev),
+          },
+        );
+
+        if (orchResult.cancelled) {
+          if (isSessionResumable(orchResult.session)) {
+            setResumableSession(orchResult.session);
+          }
+          if (activeRequestLockRef.current === requestId) {
+            activeRequestLockRef.current = null;
+            setRequestState("idle");
+          }
+          return;
+        }
+
+        if (!orchResult.success || !orchResult.response) {
+          if (isSessionResumable(orchResult.session)) {
+            setResumableSession(orchResult.session);
+          }
+          const cat = orchResult.error?.category;
+          const mappedCode =
+            cat === "PROVIDER_TIMEOUT"
+              ? "TIMEOUT"
+              : cat === "RATE_LIMIT"
+                ? "RATE_LIMIT"
+                : cat === "INVALID_DSL" || cat === "PARSING_FAILURE"
+                  ? "STRUCTURED_OUTPUT_ERROR"
+                  : cat === "PROVIDER_UNAVAILABLE"
+                    ? "PROVIDER_UNAVAILABLE"
+                    : "NETWORK_ERROR";
+          throw new TeachingServiceError(
+            orchResult.error?.message || "Progressive generation failed.",
+            { statusCode: 502, code: mappedCode, details: orchResult.error?.diagnostic },
+          );
+        }
+
+        setResumableSession(null);
+        setGenerationProgress(null);
+        response = orchResult.response;
+      }
       const tProvider = Math.round(performance.now() - tProviderStart);
 
       // Verify this request was not superseded or cancelled
@@ -2048,51 +2657,31 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       // it is caught cleanly BEFORE committing any false "ready" message.
       const tSemanticStart = performance.now();
       if (visualLesson) {
-        try {
-          startTransformationLesson(visualLesson, {
-            messageId: assistantMsgId,
-            topic: response.topic,
-            prompt: trimmed,
-          });
-          setIsContextualPanelOpen(true);
-          setContextualTab("analyze");
-          setIsConversationMinimized(true);
-        } catch (lessonErr) {
-          console.warn(
-            "[COGNORA][LESSON] Transformation playback setup threw, falling back to direct scene render:",
-            lessonErr,
-          );
-          const fallbackActions =
-            visualLesson.initialScene && visualLesson.initialScene.length > 0
-              ? visualLesson.initialScene
-              : response.visual_actions && response.visual_actions.length > 0
-              ? response.visual_actions
-              : visualLesson.transformations &&
-                visualLesson.transformations.length > 0
-              ? visualLesson.transformations
-                  .flatMap((t) => t.operations || [])
-                  .filter((op) => Boolean(op && (op as any).type))
-              : [];
-          if (fallbackActions.length > 0) {
-            applyVisualActions(
-              excalidrawAPI,
-              fallbackActions as VisualAction[],
-              {
-                replacePreviousAI: true,
-                focusViewport: true,
-              },
-            );
-          } else {
-            console.warn(
-              "[COGNORA][LESSON] No fallback visual actions available to render directly.",
-              lessonErr,
-            );
-          }
-        }
+        startTransformationLesson(visualLesson, {
+          messageId: assistantMsgId,
+          topic: response.topic,
+          prompt: trimmed,
+        });
+        setIsContextualPanelOpen(true);
+        setContextualTab("analyze");
+        setIsConversationMinimized(true);
       } else if (
         response.visual_actions &&
         response.visual_actions.length > 0
       ) {
+        if (playbackControllerRef.current) {
+          playbackControllerRef.current.destroy();
+          playbackControllerRef.current = null;
+        }
+        worldModelRef.current.reset();
+        orchestratorRef.current = new TeacherBrainOrchestrator(
+          worldModelRef.current,
+        );
+        setTransformationLesson(null);
+        transformationLessonRef.current = null;
+        setAuthoritativeModel(null);
+        setIsLessonPlaying(false);
+        clearSavedLessonSession(getOwnerDoc().defaultView);
         applyVisualActions(excalidrawAPI, response.visual_actions, {
           replacePreviousAI: true,
           focusViewport: true,
@@ -2504,6 +3093,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       case "clear-canvas":
         excalidrawAPI.updateScene({ elements: [] });
         setTransformationLesson(null);
+        clearSavedLessonSession(getOwnerDoc().defaultView);
         break;
     }
   };
@@ -2644,6 +3234,90 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       currentTopic,
     ]);
 
+  const specializedEditorData: SpecializedElementEditorData | null = useMemo(() => {
+    if (!excalidrawAPI || excalidrawAPI.isDestroyed || selectedContext.length === 0) {
+      return null;
+    }
+    const sceneEls = excalidrawAPI.getSceneElements();
+    const appSt = excalidrawAPI.getAppState();
+    const selIds = appSt?.selectedElementIds || {};
+    const selectedRaw = sceneEls.find((e) => !e.isDeleted && selIds[e.id]);
+    if (!selectedRaw) return null;
+
+    const semKey = getSemanticKey(selectedRaw);
+    const primary =
+      sceneEls.find(
+        (e) =>
+          !e.isDeleted &&
+          getSemanticKey(e) === semKey &&
+          e.customData?.subId === "container",
+      ) ||
+      sceneEls.find(
+        (e) =>
+          !e.isDeleted &&
+          getSemanticKey(e) === semKey &&
+          Boolean(e.customData?.visualElementType),
+      ) ||
+      selectedRaw;
+
+    const elType =
+      (primary.customData?.visualElementType as string | undefined) ||
+      (primary.customData?.role === "table" && primary.customData?.tableVariant
+        ? `table_${String(primary.customData.tableVariant)}`
+        : primary.customData?.role === "chart" && primary.customData?.chartType
+        ? `chart_${String(primary.customData.chartType)}`
+        : undefined);
+
+    if (!elType || !VisualElementRegistry.has(elType)) {
+      return null;
+    }
+    const def = VisualElementRegistry.get(elType)!;
+    const props =
+      (primary.customData?.visualProps as Record<string, any> | undefined) || {
+        title: primary.customData?.tableName,
+        tableName: primary.customData?.tableName,
+        columns: primary.customData?.columns,
+        rows: primary.customData?.rows,
+        highlightRowIndex: primary.customData?.highlightRowIndex,
+        highlightColIndex: primary.customData?.highlightColIndex,
+      };
+    return {
+      semanticId: semKey,
+      elementType: elType,
+      displayName: def.displayName,
+      props,
+    };
+  }, [excalidrawAPI, selectedContext, canvasEditRevision]);
+
+  const handleApplySpecializedEdit = useCallback(
+    (semanticId: string, elementType: string, nextProps: Record<string, any>) => {
+      if (!excalidrawAPI || excalidrawAPI.isDestroyed) return;
+      const res = applySpecializedElementEdit({
+        excalidrawAPI,
+        semanticId,
+        elementType,
+        nextProps,
+        timeline: transformationLessonRef.current?.timeline,
+        authoritativeModel: authoritativeModelRef.current,
+        currentIndex:
+          transformationLessonRef.current?.currentTransformationIndex ?? 0,
+      });
+      if (res.success) {
+        previousCanvasElementsRef.current = res.elements;
+        previousSnapshotRef.current = createSemanticSnapshot(res.elements);
+        setCanvasEditRevision((v) => v + 1);
+        persistActiveLessonSession(getOwnerDoc().defaultView, {
+          lesson: transformationLessonRef.current?.lesson ?? null,
+          currentIndex:
+            transformationLessonRef.current?.currentTransformationIndex ?? 0,
+          elements: res.elements,
+          overrides: transformationLessonRef.current?.timeline?.manualOverrides,
+        });
+      }
+    },
+    [excalidrawAPI, getOwnerDoc],
+  );
+
   const handlePlayVoice = useCallback(() => {
     const context = buildCurrentVoiceContext();
     if (!context) {
@@ -2716,14 +3390,60 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     transformationLesson?.currentTransformationIndex ?? 0,
   );
   const transformations = transformationLesson?.lesson.transformations || [];
-  const safeTransformIndex = Math.min(
-    activeIndex,
-    Math.max(0, transformations.length - 1),
-  );
-  const activeT = transformations[safeTransformIndex] || transformations[0];
+  const activeT =
+    activeIndex > 0 && activeIndex - 1 < transformations.length
+      ? transformations[activeIndex - 1]
+      : undefined;
 
   const analyzeData: AnalyzeModel | undefined = (() => {
     if (!transformationLesson) {
+      if (selectedContext.length > 0 && excalidrawAPI && !excalidrawAPI.isDestroyed) {
+        const sceneEls = excalidrawAPI.getSceneElements();
+        const appSt = excalidrawAPI.getAppState();
+        const selIds = appSt?.selectedElementIds || {};
+        const selectedRaw = sceneEls.find((e) => !e.isDeleted && selIds[e.id]);
+        if (selectedRaw) {
+          const ctxInspect = inspectCanvasSelection(selectedRaw, sceneEls);
+          return {
+            title: `Selected: ${ctxInspect.displayName}`,
+            subtitle: `${ctxInspect.registryDefinition?.displayName || ctxInspect.elementType}`,
+            conceptType: ctxInspect.categoryLabel,
+            operation: ctxInspect.purpose,
+            statusBadge: "Canvas Selection",
+            metrics: [
+              { label: "Relationships", value: ctxInspect.relationships.length },
+              { label: "Insights", value: ctxInspect.learningInsights.length },
+            ],
+            properties: ctxInspect.properties,
+            resultSummary: ctxInspect.meaning,
+            selectedEntity: {
+              id: ctxInspect.elementId,
+              label: ctxInspect.displayName,
+              type: ctxInspect.elementType,
+              role: ctxInspect.role,
+              meaning: ctxInspect.meaning,
+              learningInsights: ctxInspect.learningInsights,
+              relationships: ctxInspect.relationships.map((r) => ({
+                ...r,
+                onNavigate: () => navigateToRelatedElement(excalidrawAPI, r.id),
+              })),
+              quickActions: ctxInspect.followUpPrompts.map((fp) => ({
+                id: fp.id,
+                label: fp.label,
+                description: fp.question,
+                onClick: () => {
+                  setInspectedActionExplanation({
+                    title: fp.label,
+                    content: `${ctxInspect.meaning} ${ctxInspect.purpose} ${ctxInspect.learningInsights.join(" ")}`,
+                  });
+                  setContextualTab("explain");
+                  setIsContextualPanelOpen(true);
+                },
+              })),
+            },
+          };
+        }
+      }
       return undefined;
     }
 
@@ -2904,6 +3624,58 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         }
       }
 
+      if (selectedContext.length > 0 && excalidrawAPI && !excalidrawAPI.isDestroyed) {
+        const sceneEls = excalidrawAPI.getSceneElements();
+        const appSt = excalidrawAPI.getAppState();
+        const selIds = appSt?.selectedElementIds || {};
+        const selectedRaw = sceneEls.find((e) => !e.isDeleted && selIds[e.id]);
+        if (selectedRaw) {
+          const ctxInspect = inspectCanvasSelection(selectedRaw, sceneEls, {
+            stepIndex: activeIndex,
+            stepTitle: activeT?.title,
+            stepExplanation: activeT?.explanation,
+          });
+          return {
+            title: `Selected: ${ctxInspect.displayName}`,
+            subtitle: `${ctxInspect.registryDefinition?.displayName || ctxInspect.elementType}`,
+            conceptType: ctxInspect.categoryLabel,
+            operation: ctxInspect.purpose,
+            statusBadge: `Step ${currentStepNum} of ${totalStepsCount}`,
+            metrics: [
+              { label: "Relationships", value: ctxInspect.relationships.length },
+              { label: "Insights", value: ctxInspect.learningInsights.length },
+            ],
+            properties: ctxInspect.properties,
+            resultSummary: ctxInspect.meaning,
+            selectedEntity: {
+              id: ctxInspect.elementId,
+              label: ctxInspect.displayName,
+              type: ctxInspect.elementType,
+              role: ctxInspect.role,
+              meaning: ctxInspect.meaning,
+              learningInsights: ctxInspect.learningInsights,
+              relationships: ctxInspect.relationships.map((r) => ({
+                ...r,
+                onNavigate: () => navigateToRelatedElement(excalidrawAPI, r.id),
+              })),
+              quickActions: ctxInspect.followUpPrompts.map((fp) => ({
+                id: fp.id,
+                label: fp.label,
+                description: fp.question,
+                onClick: () => {
+                  setInspectedActionExplanation({
+                    title: fp.label,
+                    content: `${ctxInspect.purpose} ${ctxInspect.learningInsights.join(" ")}`,
+                  });
+                  setContextualTab("explain");
+                  setIsContextualPanelOpen(true);
+                },
+              })),
+            },
+          };
+        }
+      }
+
       if (conceptModel && targetId) {
         const inspected = inspectSelectedEntity(
           targetId,
@@ -3023,11 +3795,31 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     const explicitInspector = (activeT as any)?.inspectorData;
 
     // Build or infer current concept state
-    const currentState = transformationLesson.timeline?.states[activeIndex] || {
+    const baseState = transformationLesson.timeline?.states[activeIndex] || {
       stateIndex: activeIndex,
       name: activeT?.title || `State ${currentStepNum}`,
       activeEntityIds: [],
       activeRelationshipIds: [],
+    };
+    const momentFocusIds =
+      (currentMoment?.semanticFocus as any)?.entityIds ??
+      (currentMoment as any)?.focusEntityIds;
+    const highlightIds =
+      Array.isArray(momentFocusIds) && momentFocusIds.length > 0
+        ? momentFocusIds
+        : Array.isArray((activeT as any)?.highlights) &&
+            (activeT as any).highlights.length > 0
+          ? (activeT as any).highlights
+          : undefined;
+    const liveElements =
+      excalidrawAPI && typeof excalidrawAPI.getSceneElements === "function"
+        ? excalidrawAPI.getSceneElements()
+        : undefined;
+    const currentState = {
+      ...(baseState as any),
+      stateIndex: activeIndex,
+      ...(liveElements ? { liveElements } : {}),
+      ...(highlightIds ? { activeEntityIds: highlightIds } : {}),
     };
 
     // Extract dynamic inspector metrics via Domain Knowledge or fallback
@@ -3035,42 +3827,63 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       explicitInspector ||
       domainModule.extractInspectorData(currentState as any, activeT as any);
 
+    const authoritativeVisibleCount = countAuthoritativeVisibleEntities(
+      transformationLesson.timeline?.states[activeIndex],
+      liveElements,
+    );
+    const normalizedMetrics = (extracted.metrics || []).map((m: any) => {
+      if (
+        m?.label === "Visible Elements" &&
+        authoritativeVisibleCount > 0 &&
+        Number(m.value) !== authoritativeVisibleCount
+      ) {
+        return { ...m, value: authoritativeVisibleCount };
+      }
+      if (
+        m?.label === "Current Focus" &&
+        typeof m.value === "string" &&
+        isInternalIdentifierText(m.value)
+      ) {
+        return {
+          ...m,
+          value: currentMoment?.title || activeT?.title || "Active Element",
+        };
+      }
+      return m;
+    });
+
+    const cleanNodeLabels = (
+      authoritativeModel
+        ? authoritativeModel.world.entities.map((e) => e.label || e.id)
+        : Array.from(
+            transformationLesson?.timeline?.states[
+              activeIndex
+            ]?.graph.entities.values() || [],
+          ).map((e) => e.label || e.id)
+    ).filter((lbl) => !isInternalIdentifierText(lbl));
+
     return {
       title: transformationLesson.lesson.title || "Lesson Analysis",
       subtitle:
         transformationLesson.lesson.concept ||
         `${domainModule.name} — Step-by-step state inspection`,
       conceptType: domainModule.domain,
-      operation: extracted.operation || activeT?.title,
-      statusBadge:
-        extracted.statusBadge || `Step ${currentStepNum} of ${totalStepsCount}`,
-      metrics: extracted.metrics || [],
+      operation:
+        currentMoment?.title ||
+        currentMeta?.title ||
+        extracted.operation ||
+        activeT?.title ||
+        `Step ${currentStepNum}: Overview`,
+      statusBadge: `Step ${currentStepNum} of ${totalStepsCount}`,
+      metrics: normalizedMetrics,
       properties: extracted.properties || [],
       resultSummary: extracted.resultSummary || activeT?.explanation,
       hasInteractiveControls:
         extracted.hasInteractiveControls ||
         Boolean((activeT as any)?.interactiveControls),
       contextAction: extracted.contextAction,
-      startNodes: authoritativeModel
-        ? authoritativeModel.world.entities.map((e) => e.label || e.id)
-        : Array.from(
-            transformationLesson?.timeline?.states[
-              activeIndex
-            ]?.graph.entities.values() || [],
-          ).map((e) => e.label || e.id),
-      destNodes: authoritativeModel
-        ? authoritativeModel.world.entities
-            .map((e) => e.label || e.id)
-            .slice()
-            .reverse()
-        : Array.from(
-            transformationLesson?.timeline?.states[
-              activeIndex
-            ]?.graph.entities.values() || [],
-          )
-            .map((e) => e.label || e.id)
-            .slice()
-            .reverse(),
+      startNodes: cleanNodeLabels,
+      destNodes: cleanNodeLabels.slice().reverse(),
       selectedStart: selectedStartNode,
       selectedDest: selectedDestNode,
       onStartChange: setSelectedStartNode,
@@ -3362,6 +4175,10 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         containerRect: { width: containerW, height: containerH },
         cardDimensions,
         targetElementId: highlightTarget,
+        resolvedTargetElementId: semanticFocus.primaryElement?.id ?? null,
+        containerOffset: containerRect
+          ? { left: containerRect.left, top: containerRect.top }
+          : undefined,
         sceneElements: elements,
         appState,
         isInspectorOpen: isContextualPanelOpen,
@@ -3378,12 +4195,15 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       // Calculate secondary target screen bounding boxes for subtle focus anchors
       const secondaryTargetRects: ScreenRect[] = [];
       const zoom = appState.zoom.value;
+      const offsetLeft =
+        (appState.offsetLeft ?? 0) - (containerRect?.left ?? 0);
+      const offsetTop = (appState.offsetTop ?? 0) - (containerRect?.top ?? 0);
       for (const sEl of semanticFocus.secondaryElements) {
-        if (sEl) {
-          const sLeft = (sEl.x + appState.scrollX) * zoom;
-          const sTop = (sEl.y + appState.scrollY) * zoom;
-          const sWidth = sEl.width * zoom;
-          const sHeight = sEl.height * zoom;
+        if (sEl && !sEl.isDeleted) {
+          const sLeft = (sEl.x + appState.scrollX) * zoom + offsetLeft;
+          const sTop = (sEl.y + appState.scrollY) * zoom + offsetTop;
+          const sWidth = Math.abs(sEl.width) * zoom;
+          const sHeight = Math.abs(sEl.height) * zoom;
           secondaryTargetRects.push({
             left: sLeft,
             top: sTop,
@@ -3405,11 +4225,36 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         height: cardDimensions.height,
       };
 
+      const leaderObstacles: ScreenRect[] = [];
+      for (const el of elements) {
+        if (
+          el.isDeleted ||
+          el.type === "arrow" ||
+          el.type === "line" ||
+          el.id === semanticFocus.primaryElement?.id
+        ) {
+          continue;
+        }
+        const eLeft = (el.x + appState.scrollX) * zoom + offsetLeft;
+        const eTop = (el.y + appState.scrollY) * zoom + offsetTop;
+        const eWidth = Math.abs(el.width) * zoom;
+        const eHeight = Math.abs(el.height) * zoom;
+        leaderObstacles.push({
+          left: eLeft,
+          top: eTop,
+          right: eLeft + eWidth,
+          bottom: eTop + eHeight,
+          width: eWidth,
+          height: eHeight,
+        });
+      }
+
       const leaderLine = placementResult.targetRect
         ? computeLeaderLineGeometry(
             calloutScreenRect,
             placementResult.targetRect,
             placementResult.placement,
+            leaderObstacles,
           )
         : null;
 
@@ -3430,25 +4275,50 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
   })();
 
   return (
-    <div ref={rootContainerRef} className="cognora-workspace-root">
+    <div
+      ref={rootContainerRef}
+      className="cognora-workspace-root"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("application/x-smartzero-element")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDrop={(e) => {
+        const elementType = e.dataTransfer.getData("application/x-smartzero-element");
+        if (elementType && excalidrawAPI && !excalidrawAPI.isDestroyed) {
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const appState = excalidrawAPI.getAppState?.() || {};
+          const zoom = typeof appState.zoom?.value === "number" ? appState.zoom.value : 1;
+          const scrollX = typeof appState.scrollX === "number" ? appState.scrollX : 0;
+          const scrollY = typeof appState.scrollY === "number" ? appState.scrollY : 0;
+          const canvasX = Math.round((e.clientX - rect.left) / zoom - scrollX);
+          const canvasY = Math.round((e.clientY - rect.top) / zoom - scrollY);
+          handleInsertVisualElement(elementType, { x: canvasX, y: canvasY });
+        }
+      }}
+    >
       {/* 1. Header (Sticky Top Bar) */}
-      <CognoraErrorBoundary componentName="CognoraHeader">
-        <CognoraHeader
-          lessonTitle={currentTopic}
-          activeMode={activeMode}
-          onModeSelect={setActiveMode}
-          onAutoAlign={handleAutoAlign}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-          onToggleMore={() => setIsToolsPaletteOpen((prev) => !prev)}
-          isMoreOpen={isToolsPaletteOpen}
-          onToggleContextualPanel={() =>
-            setIsContextualPanelOpen((prev) => !prev)
-          }
-          isContextualPanelOpen={isContextualPanelOpen}
-          hasActiveLesson={Boolean(transformationLesson)}
-        />
-      </CognoraErrorBoundary>
+      {!hideHeader && (
+        <CognoraErrorBoundary componentName="CognoraHeader">
+          <CognoraHeader
+            lessonTitle={currentTopic}
+            activeMode={activeMode}
+            onModeSelect={setActiveMode}
+            onAutoAlign={handleAutoAlign}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onToggleMore={() => setIsToolsPaletteOpen((prev) => !prev)}
+            isMoreOpen={isToolsPaletteOpen}
+            onToggleContextualPanel={() =>
+              setIsContextualPanelOpen((prev) => !prev)
+            }
+            isContextualPanelOpen={isContextualPanelOpen}
+            hasActiveLesson={Boolean(transformationLesson)}
+          />
+        </CognoraErrorBoundary>
+      )}
 
       {/* 2. Drawing Toolbar (Floating Left) */}
       <CognoraErrorBoundary componentName="CognoraDrawingToolbar">
@@ -3482,6 +4352,8 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
           onZoomIn={handleZoomIn}
           onZoomOut={handleZoomOut}
           onResetZoom={handleResetZoom}
+          onZoomToFit={() => applyZoomToFit(excalidrawAPI)}
+          onZoomToSelection={() => applyZoomToSelection(excalidrawAPI)}
           onToggleFullscreen={handleToggleFullscreen}
         />
       </CognoraErrorBoundary>
@@ -3622,6 +4494,10 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
           isContextualPanelOpen
             ? "cognora-bottom-control-region--panel-open"
             : ""
+        } ${
+          isCanvasStudioOpen
+            ? "cognora-bottom-control-region--studio-open"
+            : ""
         }`}
         data-purpose="bottom-floating-controls"
       >
@@ -3655,6 +4531,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
                 playbackControllerRef.current?.destroy();
                 playbackControllerRef.current = null;
                 setTransformationLesson(null);
+                clearSavedLessonSession(getOwnerDoc().defaultView);
                 voiceEngineRef.current.stop();
               }}
               voiceState={voiceState}
@@ -3667,7 +4544,7 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         {/* 5b. What-If Counterfactual Branch Banner */}
         {worldState.activeBranch && (
           <div
-            className="cognora-whatif-banner"
+            className="cognora-whatif-banner sz-glass-floating"
             style={{
               display: "flex",
               alignItems: "center",
@@ -3676,8 +4553,6 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
               padding: "8px 16px",
               margin: "0 auto 8px auto",
               maxWidth: "520px",
-              background: "rgba(255, 255, 255, 0.92)",
-              backdropFilter: "blur(16px)",
               border: "1px solid rgba(37, 99, 235, 0.35)",
               borderRadius: "16px",
               boxShadow: "0 8px 32px rgba(37, 99, 235, 0.14)",
@@ -3686,7 +4561,12 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
             }}
           >
             <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span style={{ fontSize: "16px" }}>🌿</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="6" y1="3" x2="6" y2="15" />
+                <circle cx="18" cy="6" r="3" />
+                <circle cx="6" cy="18" r="3" />
+                <path d="M18 9a9 9 0 0 1-9 9" />
+              </svg>
               <span>
                 <strong>What-If Branch:</strong>{" "}
                 {worldState.activeBranch.description}
@@ -3761,7 +4641,14 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
               errorCode={errorCode}
               onRetry={handleRetry}
               isTeachingRequestActive={isTeachingRequestActive}
+              generationProgress={generationProgress}
+              resumableSession={resumableSession}
+              onCancelGeneration={handleCancelGeneration}
+              onResumeGeneration={handleResumeGeneration}
+              onDiscardResumableSession={handleDiscardResumableSession}
+              onRetryFailedUnit={handleRetryFailedUnit}
               isMinimized={isConversationMinimized}
+              hideMinimizedPill={Boolean(transformationLesson)}
               onToggleMinimize={() =>
                 setIsConversationMinimized((prev) => !prev)
               }
@@ -3791,6 +4678,8 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
             onSelectLanguage={(lang) => setSelectedCodeLanguage(lang)}
             practiceData={practiceData}
             capabilities={panelCapabilities}
+            specializedEditor={specializedEditorData}
+            onApplySpecializedEdit={handleApplySpecializedEdit}
             overlayControls={
               overlayPlacement
                 ? {
@@ -3814,7 +4703,10 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
         className={`cognora-tools-button ${
           isContextualPanelOpen ? "cognora-tools-button--panel-open" : ""
         }`}
-        onClick={() => setIsToolsPaletteOpen(true)}
+        onClick={() => {
+          setPalettePresentationMode("bottom-drawer");
+          setIsToolsPaletteOpen((prev) => !prev);
+        }}
         title="Tools Palette"
         aria-label="Tools Palette"
       >
@@ -3851,12 +4743,16 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
       <CognoraErrorBoundary componentName="CognoraToolsPalette">
         <CognoraToolsPalette
           isOpen={isToolsPaletteOpen}
+          presentationMode={palettePresentationMode}
           onClose={() => setIsToolsPaletteOpen(false)}
           onSelectCanvasTool={handlePaletteSelectCanvasTool}
           onSelectCognoraAction={handlePaletteSelectCognoraAction}
+          onInsertVisualElement={handleInsertVisualElement}
+          onManipulationAction={handleCanvasManipulation}
           onClearCanvas={() => {
             excalidrawAPI.updateScene({ elements: [] });
             setTransformationLesson(null);
+            clearSavedLessonSession(getOwnerDoc().defaultView);
           }}
         />
       </CognoraErrorBoundary>

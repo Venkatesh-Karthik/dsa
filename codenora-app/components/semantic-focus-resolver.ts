@@ -32,7 +32,40 @@ function normalizeId(val?: string | number): string {
 }
 
 /**
+ * Returns true if an element is an internal decoration/card/badge rather than a primary entity.
+ */
+function isIgnoredStructuralElement(el: any): boolean {
+  const role = String(el.customData?.role || "").toLowerCase();
+  const subRole = String(el.customData?.subRole || "").toLowerCase();
+  const dslId = String(el.customData?.dslId || "").toLowerCase();
+  return (
+    role === "explanation-card" ||
+    role === "step-divider" ||
+    role === "legend" ||
+    role === "summary" ||
+    role === "complexity" ||
+    subRole === "badge" ||
+    subRole === "value" ||
+    subRole === "index" ||
+    /^(?:legend|color[-_]?key|key|summary|complexity)[-_]?/i.test(dslId)
+  );
+}
+
+/**
+ * Returns true if an element is a primary visual shape (node/cell/container) rather than a connector or loose label.
+ */
+function isPrimaryShapeElement(el: any): boolean {
+  return (
+    el.type === "rectangle" ||
+    el.type === "ellipse" ||
+    el.type === "diamond"
+  );
+}
+
+/**
  * Searches the Excalidraw scene for an element that corresponds to a target identifier.
+ * Prioritizes primary visual shapes over connectors/edges and badges so tracking boxes
+ * never lock onto empty space or edge bounding boxes when a node exists.
  */
 export function resolveElementInScene(
   targetId: string,
@@ -44,57 +77,90 @@ export function resolveElementInScene(
 
   const normTarget = normalizeId(targetId);
   const targetNum = targetId.match(/\d+$/)?.[0];
+  const activeElements = sceneElements.filter(
+    (el) => !el.isDeleted && !isIgnoredStructuralElement(el),
+  );
+
+  // Helper to run a predicate preferring primary shapes first, then non-connector elements, then anything
+  const findPrioritized = (predicate: (el: any) => boolean): any | null => {
+    const primary = activeElements.find(
+      (el) => isPrimaryShapeElement(el) && predicate(el),
+    );
+    if (primary) return primary;
+
+    const nonConnector = activeElements.find(
+      (el) => el.type !== "arrow" && el.type !== "line" && predicate(el),
+    );
+    if (nonConnector) return nonConnector;
+
+    return activeElements.find(predicate) || null;
+  };
 
   // 1. Exact ID or customData match
-  for (const el of sceneElements) {
-    if (el.isDeleted) {
-      continue;
-    }
+  const exactMatch = findPrioritized((el) => {
     const dslId = normalizeId(el.customData?.dslId);
     const nodeId = normalizeId(el.customData?.nodeId);
+    const semanticId = normalizeId(el.customData?.semanticId);
     const rawId = normalizeId(el.id);
-
-    if (dslId === normTarget || nodeId === normTarget || rawId === normTarget) {
-      return el;
-    }
+    return (
+      dslId === normTarget ||
+      nodeId === normTarget ||
+      semanticId === normTarget ||
+      rawId === normTarget
+    );
+  });
+  if (exactMatch) {
+    return exactMatch;
   }
 
-  // 2. Suffix match (e.g. "tree-node-27" or "ll-node-27" matching "27" or "node-27")
-  for (const el of sceneElements) {
-    if (el.isDeleted) {
-      continue;
-    }
+  // 2. Suffix / node-prefixed match (e.g. "avl-tree-n22" or "tree-node-27" matching "22" or "n22")
+  const suffixMatch = findPrioritized((el) => {
     const dslId = normalizeId(el.customData?.dslId);
     const nodeId = normalizeId(el.customData?.nodeId);
+    const isEdge =
+      el.type === "arrow" ||
+      el.type === "line" ||
+      dslId.includes("-edge-");
+
+    // Never match an edge by suffix/number fallback when looking for a node/value
+    if (isEdge) {
+      return false;
+    }
 
     if (
       (dslId &&
         (dslId.endsWith(`-${normTarget}`) ||
-          dslId.endsWith(`_${normTarget}`))) ||
+          dslId.endsWith(`_${normTarget}`) ||
+          dslId.endsWith(`-n${normTarget}`))) ||
       (nodeId &&
         (nodeId.endsWith(`-${normTarget}`) ||
-          nodeId.endsWith(`_${normTarget}`)))
+          nodeId.endsWith(`_${normTarget}`) ||
+          nodeId.endsWith(`-n${normTarget}`)))
     ) {
-      return el;
+      return true;
     }
 
     if (
       targetNum &&
       dslId &&
-      (dslId.endsWith(`-${targetNum}`) || dslId.endsWith(`_${targetNum}`))
+      (dslId.endsWith(`-${targetNum}`) ||
+        dslId.endsWith(`_${targetNum}`) ||
+        dslId.endsWith(`-n${targetNum}`))
     ) {
-      return el;
+      return true;
     }
+
+    return false;
+  });
+  if (suffixMatch) {
+    return suffixMatch;
   }
 
   // 3. Label or text element matching
   let matchedTextEl: any | null = null;
-  for (const el of sceneElements) {
-    if (el.isDeleted) {
-      continue;
-    }
+  for (const el of activeElements) {
     const label = normalizeId(el.customData?.label);
-    if (label && label === normTarget) {
+    if (label && label === normTarget && isPrimaryShapeElement(el)) {
       return el;
     }
 
@@ -107,10 +173,10 @@ export function resolveElementInScene(
   if (matchedTextEl) {
     if (matchedTextEl.groupIds && matchedTextEl.groupIds.length > 0) {
       const gId = matchedTextEl.groupIds[0];
-      const shape = sceneElements.find(
+      const shape = activeElements.find(
         (e) =>
-          !e.isDeleted &&
           e.id !== matchedTextEl.id &&
+          isPrimaryShapeElement(e) &&
           e.groupIds?.includes(gId),
       );
       if (shape) {
@@ -250,14 +316,27 @@ export function resolveSemanticFocus(
       } else if (
         (opType === "create_linked_list" ||
           opType === "create_tree" ||
-          opType === "create_array") &&
-        Array.isArray((op as any).elements)
+          opType === "create_graph" ||
+          opType === "create_array" ||
+          opType === "create_stack" ||
+          opType === "create_queue") &&
+        (Array.isArray((op as any).elements) || Array.isArray((op as any).nodes))
       ) {
-        const highlightedEl = (op as any).elements.find(
+        const opList: any[] = (op as any).nodes || (op as any).elements || [];
+        const highlightedIdx = opList.findIndex(
           (el: any) => el.highlight && el.highlight !== "default",
         );
-        if (highlightedEl) {
-          primaryCandidates.push(String(highlightedEl.value ?? (op as any).id));
+        if (highlightedIdx >= 0) {
+          const highlightedEl = opList[highlightedIdx];
+          const opPrefix = (op as any).id ? `${(op as any).id}-` : "";
+          const candidateId = highlightedEl.id
+            ? `${opPrefix}${highlightedEl.id}`
+            : opType === "create_array" ||
+              opType === "create_stack" ||
+              opType === "create_queue"
+            ? `${opPrefix}${highlightedIdx}`
+            : String(highlightedEl.value ?? (op as any).id);
+          primaryCandidates.push(candidateId);
           focusReason = "operation_element_highlight";
         }
       }

@@ -1,0 +1,606 @@
+/**
+ * SMART ZERO Platform — Multi-Notebook Workspace Bar & Manager
+ *
+ * Floating Liquid Glass control bar for Interactive Whiteboard:
+ * - Displays active notebook title with inline rename
+ * - Opens Notebook Manager modal (create, reopen, rename, delete)
+ * - Quick Download (.excalidraw JSON / PNG) & Share actions
+ * - Guest-to-Account notebook association banner when signed in with guest notebooks
+ */
+
+import React, { useState, useEffect, useCallback } from "react";
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import { exportToBlob } from "@excalidraw/excalidraw";
+import { SZ_LAYERS } from "../../platform/constants/layers";
+import { glassSurfaceStyle, SZ_GLASS } from "../../platform/constants/liquidGlass";
+import { SmartZeroModal } from "../../platform/ui/SmartZeroModal";
+import {
+  IconBook,
+  IconPlus,
+  IconEdit,
+  IconTrash,
+  IconDownload,
+  IconShare,
+  IconCheck,
+} from "../icons/PlatformIcons";
+import {
+  type NotebookRecord,
+  listNotebooksForOwner,
+  listGuestNotebooks,
+  createNotebook,
+  renameNotebook,
+  deleteNotebook,
+  setActiveNotebookId,
+  exportNotebookJsonPayload,
+  associateGuestNotebooksWithUser,
+} from "../../platform/storage/notebookStore";
+
+export interface NotebookWorkspaceBarProps {
+  excalidrawAPI: ExcalidrawImperativeAPI | null;
+  activeNotebook: NotebookRecord;
+  onSelectNotebook: (notebook: NotebookRecord) => void;
+  userId?: string | null;
+  userToken?: string | null;
+  apiBaseUrl?: string;
+  ownerDocument?: Document;
+  ownerWindow?: Window;
+}
+
+export const NotebookWorkspaceBar: React.FC<NotebookWorkspaceBarProps> = ({
+  excalidrawAPI,
+  activeNotebook,
+  onSelectNotebook,
+  userId,
+  userToken,
+  apiBaseUrl = "",
+  ownerDocument,
+  ownerWindow,
+}) => {
+  const win = ownerWindow || (typeof window !== "undefined" ? window : undefined);
+  const doc = ownerDocument || (typeof document !== "undefined" ? document : undefined);
+
+  const [notebooks, setNotebooks] = useState<NotebookRecord[]>(() =>
+    listNotebooksForOwner(userId, win),
+  );
+  const [isManagerOpen, setIsManagerOpen] = useState(false);
+  const [isRenamingTitle, setIsRenamingTitle] = useState(false);
+  const [titleInput, setTitleInput] = useState(activeNotebook.title);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [guestPendingCount, setGuestPendingCount] = useState<number>(0);
+
+  const refreshList = useCallback(() => {
+    setNotebooks(listNotebooksForOwner(userId, win));
+    if (userId) {
+      setGuestPendingCount(listGuestNotebooks(win).length);
+    } else {
+      setGuestPendingCount(0);
+    }
+  }, [userId, win]);
+
+  useEffect(() => {
+    setTitleInput(activeNotebook.title);
+    refreshList();
+  }, [activeNotebook.id, activeNotebook.title, refreshList]);
+
+  const handleSaveActiveTitle = () => {
+    const updated = renameNotebook(activeNotebook.id, titleInput, win);
+    setIsRenamingTitle(false);
+    if (updated) {
+      onSelectNotebook(updated);
+      refreshList();
+    } else {
+      setTitleInput(activeNotebook.title);
+    }
+  };
+
+  const handleCreateNewNotebook = () => {
+    const created = createNotebook(
+      {
+        title: `Notebook ${notebooks.length + 1}`,
+        ownerId: userId,
+      },
+      win,
+    );
+    refreshList();
+    onSelectNotebook(created);
+    setIsManagerOpen(false);
+  };
+
+  const handleOpenNotebook = (nb: NotebookRecord) => {
+    setActiveNotebookId(nb.id, win);
+    onSelectNotebook(nb);
+    setIsManagerOpen(false);
+  };
+
+  const handleDeleteNotebook = (id: string) => {
+    const remaining = deleteNotebook(id, win);
+    refreshList();
+    if (id === activeNotebook.id) {
+      if (remaining[0]) {
+        onSelectNotebook(remaining[0]);
+      } else {
+        const fresh = createNotebook({ title: "Notebook 1", ownerId: userId }, win);
+        refreshList();
+        onSelectNotebook(fresh);
+      }
+    }
+  };
+
+  const handleDownloadJson = (nb: NotebookRecord) => {
+    if (!doc) return;
+    const json = exportNotebookJsonPayload(nb);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = doc.createElement("a");
+    a.href = url;
+    a.download = `${nb.title.replace(/[^a-z0-9-_]+/gi, "_") || "notebook"}.excalidraw`;
+    doc.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPng = async () => {
+    if (!excalidrawAPI || excalidrawAPI.isDestroyed || !doc) return;
+    try {
+      const elements = excalidrawAPI.getSceneElements();
+      const appState = excalidrawAPI.getAppState();
+      const files = excalidrawAPI.getFiles();
+      const blob = await exportToBlob({
+        elements,
+        appState: {
+          ...appState,
+          exportBackground: true,
+        },
+        files,
+        mimeType: "image/png",
+        quality: 0.92,
+        exportPadding: 20,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = doc.createElement("a");
+      a.href = url;
+      a.download = `${activeNotebook.title.replace(/[^a-z0-9-_]+/gi, "_") || "notebook"}.png`;
+      doc.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      // Fallback to JSON export if canvas has no elements
+      handleDownloadJson(activeNotebook);
+    }
+  };
+
+  const handleShareNotebook = async () => {
+    const shareUrl = win?.location
+      ? `${win.location.origin}/whiteboard?notebook=${encodeURIComponent(activeNotebook.id)}`
+      : `/whiteboard?notebook=${encodeURIComponent(activeNotebook.id)}`;
+
+    try {
+      if (win?.navigator?.clipboard?.writeText) {
+        await win.navigator.clipboard.writeText(shareUrl);
+        setShareFeedback("Link copied");
+      } else {
+        handleDownloadJson(activeNotebook);
+        setShareFeedback("Exported JSON");
+      }
+    } catch {
+      handleDownloadJson(activeNotebook);
+      setShareFeedback("Exported JSON");
+    }
+    setTimeout(() => setShareFeedback(null), 2200);
+  };
+
+  const handleAssociateGuestNotebooks = () => {
+    if (!userId) return;
+    const count = associateGuestNotebooksWithUser(userId, userToken, apiBaseUrl, win);
+    if (count > 0) {
+      refreshList();
+      setShareFeedback(`Saved ${count} guest notebook${count > 1 ? "s" : ""}`);
+      setTimeout(() => setShareFeedback(null), 2600);
+    }
+  };
+
+  return (
+    <>
+      <div
+        data-testid="notebook-workspace-bar"
+        className="sz-glass-floating"
+        style={{
+          ...glassSurfaceStyle("floating"),
+          position: "absolute",
+          top: "14px",
+          left: "16px",
+          zIndex: SZ_LAYERS.FLOATING_CONTROLS,
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          padding: "5px 8px",
+          borderRadius: SZ_GLASS.radiusPill,
+          maxWidth: "calc(100vw - 32px)",
+        }}
+      >
+        <button
+          type="button"
+          data-testid="open-notebooks-manager-btn"
+          onClick={() => {
+            refreshList();
+            setIsManagerOpen(true);
+          }}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            padding: "5px 10px",
+            borderRadius: "9999px",
+            border: "none",
+            backgroundColor: "rgba(37, 99, 235, 0.08)",
+            color: "#2563eb",
+            fontSize: "12px",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+          title="Manage Notebooks"
+        >
+          <IconBook size={14} color="#2563eb" />
+          <span>Notebooks</span>
+        </button>
+
+        {isRenamingTitle ? (
+          <input
+            type="text"
+            data-testid="active-notebook-title-input"
+            value={titleInput}
+            onChange={(e) => setTitleInput(e.target.value)}
+            onBlur={handleSaveActiveTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleSaveActiveTitle();
+              if (e.key === "Escape") {
+                setTitleInput(activeNotebook.title);
+                setIsRenamingTitle(false);
+              }
+            }}
+            autoFocus
+            style={{
+              fontSize: "12.5px",
+              fontWeight: 600,
+              color: "#0f172a",
+              border: "1px solid #2563eb",
+              borderRadius: "8px",
+              padding: "3px 8px",
+              outline: "none",
+              width: "140px",
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            data-testid="active-notebook-title-btn"
+            onClick={() => setIsRenamingTitle(true)}
+            title="Click to rename notebook"
+            style={{
+              border: "none",
+              background: "transparent",
+              padding: "4px 8px",
+              fontSize: "12.5px",
+              fontWeight: 600,
+              color: "#0f172a",
+              cursor: "pointer",
+              maxWidth: "160px",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {activeNotebook.title}
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="quick-new-notebook-btn"
+          onClick={handleCreateNewNotebook}
+          title="New Notebook"
+          className="sz-glass-control"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "26px",
+            height: "26px",
+            borderRadius: "50%",
+            color: SZ_GLASS.textSecondary,
+            cursor: "pointer",
+          }}
+        >
+          <IconPlus size={13} color="currentColor" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="download-notebook-btn"
+          onClick={handleDownloadPng}
+          title="Download PNG (or JSON)"
+          className="sz-glass-control"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "26px",
+            height: "26px",
+            borderRadius: "50%",
+            color: SZ_GLASS.textSecondary,
+            cursor: "pointer",
+          }}
+        >
+          <IconDownload size={13} color="currentColor" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="share-notebook-btn"
+          onClick={handleShareNotebook}
+          title="Share Notebook"
+          className="sz-glass-control"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "4px",
+            height: "26px",
+            padding: shareFeedback ? "0 10px" : "0",
+            width: shareFeedback ? "auto" : "26px",
+            borderRadius: "9999px",
+            ...(shareFeedback
+              ? {
+                  background: "rgba(236, 253, 245, 0.85)",
+                  borderColor: "rgba(16, 185, 129, 0.35)",
+                  color: "#059669",
+                }
+              : { color: SZ_GLASS.textSecondary }),
+            fontSize: "11px",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {shareFeedback ? (
+            <>
+              <IconCheck size={12} color="#059669" />
+              <span>{shareFeedback}</span>
+            </>
+          ) : (
+            <IconShare size={13} color="#334155" />
+          )}
+        </button>
+
+        {guestPendingCount > 0 && userId && (
+          <button
+            type="button"
+            data-testid="associate-guest-notebooks-btn"
+            onClick={handleAssociateGuestNotebooks}
+            style={{
+              padding: "4px 10px",
+              fontSize: "11px",
+              fontWeight: 600,
+              color: "#1d4ed8",
+              backgroundColor: "#eff6ff",
+              border: "1px solid #bfdbfe",
+              borderRadius: "9999px",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Save {guestPendingCount} Guest Note{guestPendingCount > 1 ? "s" : ""} to Account
+          </button>
+        )}
+      </div>
+
+      {/* Notebook Manager Modal */}
+      <SmartZeroModal
+        isOpen={isManagerOpen}
+        onClose={() => setIsManagerOpen(false)}
+        title="Notebooks"
+        subtitle="Create, reopen, rename, download, or delete your local notebooks"
+        maxWidth={560}
+        testId="notebooks-manager-modal"
+        ownerDocument={doc}
+        ownerWindow={win}
+        footer={
+          <div style={{ display: "flex", justifyContent: "space-between", width: "100%" }}>
+            <button
+              type="button"
+              data-testid="modal-create-notebook-btn"
+              onClick={handleCreateNewNotebook}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "8px 16px",
+                fontSize: "13px",
+                fontWeight: 600,
+                color: "#ffffff",
+                backgroundColor: "#2563eb",
+                border: "none",
+                borderRadius: "10px",
+                cursor: "pointer",
+              }}
+            >
+              <IconPlus size={14} color="#ffffff" />
+              <span>New Notebook</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsManagerOpen(false)}
+              style={{
+                padding: "8px 16px",
+                fontSize: "13px",
+                fontWeight: 600,
+                color: "#64748b",
+                backgroundColor: "transparent",
+                border: "1px solid #e2e8f0",
+                borderRadius: "10px",
+                cursor: "pointer",
+              }}
+            >
+              Close
+            </button>
+          </div>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          {notebooks.length === 0 ? (
+            <div style={{ textAlign: "center", padding: "24px", color: "#64748b", fontSize: "13px" }}>
+              No notebooks yet. Create one to start drawing.
+            </div>
+          ) : (
+            notebooks.map((nb) => {
+              const isCurrent = nb.id === activeNotebook.id;
+              const isEditing = editingId === nb.id;
+              return (
+                <div
+                  key={nb.id}
+                  data-testid={`notebook-list-item-${nb.id}`}
+                  className={isCurrent ? "sz-glass-interactive is-active" : "sz-glass-interactive"}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    padding: "12px 14px",
+                    borderRadius: "14px",
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        value={editingName}
+                        onChange={(e) => setEditingName(e.target.value)}
+                        onBlur={() => {
+                          const updated = renameNotebook(nb.id, editingName, win);
+                          setEditingId(null);
+                          if (updated && isCurrent) onSelectNotebook(updated);
+                          refreshList();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            const updated = renameNotebook(nb.id, editingName, win);
+                            setEditingId(null);
+                            if (updated && isCurrent) onSelectNotebook(updated);
+                            refreshList();
+                          }
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        autoFocus
+                        style={{
+                          width: "100%",
+                          padding: "4px 8px",
+                          fontSize: "13px",
+                          fontWeight: 600,
+                          border: "1px solid #2563eb",
+                          borderRadius: "6px",
+                          outline: "none",
+                        }}
+                      />
+                    ) : (
+                      <div
+                        onClick={() => handleOpenNotebook(nb)}
+                        style={{ cursor: "pointer" }}
+                      >
+                        <div
+                          style={{
+                            fontSize: "14px",
+                            fontWeight: 700,
+                            color: "#0f172a",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {nb.title}
+                        </div>
+                        <div style={{ fontSize: "11.5px", color: "#64748b", marginTop: "2px" }}>
+                          {nb.pages.length} page{nb.pages.length === 1 ? "" : "s"} ·{" "}
+                          {nb.ownerType === "guest" ? "Local Guest" : "Account"}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                    {!isCurrent && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenNotebook(nb)}
+                        style={{
+                          padding: "5px 10px",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          color: "#2563eb",
+                          backgroundColor: "#eff6ff",
+                          border: "1px solid #bfdbfe",
+                          borderRadius: "8px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Open
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(nb.id);
+                        setEditingName(nb.title);
+                      }}
+                      title="Rename"
+                      style={{
+                        padding: "6px",
+                        borderRadius: "8px",
+                        border: "1px solid #e2e8f0",
+                        backgroundColor: "#ffffff",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <IconEdit size={13} color="#475569" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadJson(nb)}
+                      title="Download .excalidraw"
+                      style={{
+                        padding: "6px",
+                        borderRadius: "8px",
+                        border: "1px solid #e2e8f0",
+                        backgroundColor: "#ffffff",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <IconDownload size={13} color="#475569" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteNotebook(nb.id)}
+                      title="Delete Notebook"
+                      style={{
+                        padding: "6px",
+                        borderRadius: "8px",
+                        border: "1px solid #fecaca",
+                        backgroundColor: "#fef2f2",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <IconTrash size={13} color="#dc2626" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </SmartZeroModal>
+    </>
+  );
+};

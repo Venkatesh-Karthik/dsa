@@ -33,7 +33,7 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
       >
         <button
           type="button"
-          className="cognora-voice-btn cognora-voice-btn--speaking"
+          className="cognora-voice-btn cognora-voice-btn--speaking sz-glass-control"
           onClick={onPause}
           disabled={disabled}
           title="Pause Voice Explanation"
@@ -44,13 +44,12 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
             gap: "6px",
             padding: compact ? "4px 8px" : "6px 12px",
             borderRadius: "18px",
-            background: "rgba(59, 130, 246, 0.2)",
-            border: "1px solid rgba(59, 130, 246, 0.4)",
+            background: "rgba(59, 130, 246, 0.18)",
+            border: "1px solid rgba(59, 130, 246, 0.36)",
             color: "var(--color-primary, #3b82f6)",
             fontSize: "12px",
             fontWeight: 500,
             cursor: "pointer",
-            backdropFilter: "blur(12px)",
             transition: "all 0.2s ease",
           }}
         >
@@ -67,7 +66,7 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
 
         <button
           type="button"
-          className="cognora-voice-btn cognora-voice-btn--stop"
+          className="cognora-voice-btn cognora-voice-btn--stop sz-glass-control"
           onClick={onStop}
           disabled={disabled}
           title="Stop Voice Explanation"
@@ -82,7 +81,6 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
             color: "#ef4444",
             fontSize: "12px",
             cursor: "pointer",
-            backdropFilter: "blur(12px)",
             transition: "all 0.2s ease",
           }}
         >
@@ -106,7 +104,7 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
       >
         <button
           type="button"
-          className="cognora-voice-btn cognora-voice-btn--resume"
+          className="cognora-voice-btn cognora-voice-btn--resume sz-glass-control"
           onClick={onResume}
           disabled={disabled}
           title="Resume Voice Explanation"
@@ -123,7 +121,6 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
             fontSize: "12px",
             fontWeight: 500,
             cursor: "pointer",
-            backdropFilter: "blur(12px)",
             transition: "all 0.2s ease",
           }}
         >
@@ -139,7 +136,7 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
 
         <button
           type="button"
-          className="cognora-voice-btn cognora-voice-btn--stop"
+          className="cognora-voice-btn cognora-voice-btn--stop sz-glass-control"
           onClick={onStop}
           disabled={disabled}
           title="Stop Voice Explanation"
@@ -154,7 +151,6 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
             color: "#ef4444",
             fontSize: "12px",
             cursor: "pointer",
-            backdropFilter: "blur(12px)",
             transition: "all 0.2s ease",
           }}
         >
@@ -174,7 +170,7 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
     return (
       <button
         type="button"
-        className="cognora-voice-btn cognora-voice-btn--preparing"
+        className="cognora-voice-btn cognora-voice-btn--preparing sz-glass-control"
         disabled
         style={{
           display: "inline-flex",
@@ -182,12 +178,9 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
           gap: "6px",
           padding: compact ? "4px 8px" : "6px 12px",
           borderRadius: "18px",
-          background: "rgba(255, 255, 255, 0.08)",
-          border: "1px solid rgba(255, 255, 255, 0.15)",
           color: "var(--color-text-secondary, #94a3b8)",
           fontSize: "12px",
           cursor: "wait",
-          backdropFilter: "blur(12px)",
         }}
       >
         <span
@@ -209,7 +202,7 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
     return (
       <button
         type="button"
-        className="cognora-voice-btn cognora-voice-btn--replay"
+        className="cognora-voice-btn cognora-voice-btn--replay sz-glass-control"
         onClick={onReplay}
         disabled={disabled}
         title="Replay Voice Explanation"
@@ -220,13 +213,10 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
           gap: "6px",
           padding: compact ? "4px 8px" : "6px 12px",
           borderRadius: "18px",
-          background: "rgba(255, 255, 255, 0.08)",
-          border: "1px solid rgba(255, 255, 255, 0.18)",
           color: "var(--color-text, #f1f5f9)",
           fontSize: "12px",
           fontWeight: 500,
           cursor: "pointer",
-          backdropFilter: "blur(12px)",
           transition: "all 0.2s ease",
         }}
       >
@@ -252,7 +242,7 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
   return (
     <button
       type="button"
-      className="cognora-voice-btn cognora-voice-btn--play"
+      className="cognora-voice-btn cognora-voice-btn--play sz-glass-control"
       onClick={onPlay}
       disabled={disabled}
       title={
@@ -277,7 +267,6 @@ export const SmartZeroVoiceButton: React.FC<SmartZeroVoiceButtonProps> = ({
         fontSize: "12px",
         fontWeight: 500,
         cursor: "pointer",
-        backdropFilter: "blur(12px)",
         transition: "all 0.2s ease",
       }}
     >

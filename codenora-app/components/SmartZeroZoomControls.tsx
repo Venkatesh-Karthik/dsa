@@ -7,16 +7,20 @@ export interface SmartZeroZoomControlsProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetZoom?: () => void;
+  onZoomToFit?: () => void;
+  onZoomToSelection?: () => void;
   onToggleFullscreen?: () => void;
 }
 
 export type CognoraZoomControlsProps = SmartZeroZoomControlsProps;
 
-export const SmartZeroZoomControls: React.FC<SmartZeroZoomControlsProps> = ({
+export const SmartZeroZoomControls: React.FC<SmartZeroZoomControlsProps> = React.memo(({
   zoomValue,
   onZoomIn,
   onZoomOut,
   onResetZoom,
+  onZoomToFit,
+  onZoomToSelection,
   onToggleFullscreen,
 }) => {
   const displayZoom = Math.round(zoomValue * 100);
@@ -55,6 +59,28 @@ export const SmartZeroZoomControls: React.FC<SmartZeroZoomControlsProps> = ({
       >
         <IconPlus size={14} />
       </button>
+      {onZoomToFit && (
+        <button
+          type="button"
+          className="cognora-zoom-controls__btn"
+          onClick={onZoomToFit}
+          title="Zoom to Fit (Shift+1)"
+          aria-label="Zoom to Fit"
+        >
+          Fit
+        </button>
+      )}
+      {onZoomToSelection && (
+        <button
+          type="button"
+          className="cognora-zoom-controls__btn"
+          onClick={onZoomToSelection}
+          title="Zoom to Selection (Shift+2)"
+          aria-label="Zoom to Selection"
+        >
+          Sel
+        </button>
+      )}
       {onToggleFullscreen && (
         <>
           <div className="cognora-zoom-controls__divider" />
@@ -83,7 +109,7 @@ export const SmartZeroZoomControls: React.FC<SmartZeroZoomControlsProps> = ({
       )}
     </div>
   );
-};
+});
 
 export const CognoraZoomControls = SmartZeroZoomControls;
 export default SmartZeroZoomControls;

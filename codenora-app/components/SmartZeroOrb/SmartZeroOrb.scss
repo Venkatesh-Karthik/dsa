@@ -14,7 +14,7 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 38;
+  z-index: var(--sz-layer-floating-controls, 60);
   pointer-events: none;
   user-select: none;
   touch-action: none;
@@ -81,7 +81,7 @@
   flex-direction: column;
   gap: 2px;
   pointer-events: auto;
-  z-index: 45;
+  z-index: var(--sz-layer-popovers, 450);
   animation: orbMenuEnter 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 
   .micro-menu-item {

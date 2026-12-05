@@ -8,6 +8,10 @@ import {
 
 import type { VoiceState } from "../ai/voice/voice-contract";
 import type { ChatMessage } from "./AITeachingAgent";
+import type {
+  GenerationProgressEvent,
+  GenerationSessionState,
+} from "../ai/progressive/types";
 
 export type TeachingRequestState =
   | "idle"
@@ -23,7 +27,14 @@ export interface SmartZeroConversationProps {
   errorCode?: string | null;
   onRetry?: () => void;
   isTeachingRequestActive: boolean;
+  generationProgress?: GenerationProgressEvent | null;
+  resumableSession?: GenerationSessionState | null;
+  onCancelGeneration?: () => void;
+  onResumeGeneration?: () => void;
+  onDiscardResumableSession?: () => void;
+  onRetryFailedUnit?: (unitId: string) => void;
   isMinimized?: boolean;
+  hideMinimizedPill?: boolean;
   onToggleMinimize?: () => void;
   voiceState?: VoiceState;
   onPlayVoice?: () => void;
@@ -42,7 +53,14 @@ export const SmartZeroConversation: React.FC<SmartZeroConversationProps> = ({
   errorCode,
   onRetry,
   isTeachingRequestActive,
+  generationProgress,
+  resumableSession,
+  onCancelGeneration,
+  onResumeGeneration,
+  onDiscardResumableSession,
+  onRetryFailedUnit,
   isMinimized = false,
+  hideMinimizedPill = false,
   onToggleMinimize,
   voiceState = "idle",
   onPlayVoice,
@@ -58,16 +76,22 @@ export const SmartZeroConversation: React.FC<SmartZeroConversationProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, requestState]);
+  }, [messages, requestState, generationProgress]);
 
   const hasContent =
-    messages.length > 0 || isTeachingRequestActive || requestState === "error";
+    messages.length > 0 ||
+    isTeachingRequestActive ||
+    requestState === "error" ||
+    Boolean(resumableSession);
 
   if (!hasContent) {
     return null;
   }
 
   if (isMinimized) {
+    if (hideMinimizedPill) {
+      return null;
+    }
     const lastMsg = messages[messages.length - 1];
     return (
       <div className="cognora-conversation-minimized">
@@ -192,17 +216,72 @@ export const SmartZeroConversation: React.FC<SmartZeroConversationProps> = ({
           </div>
         ))}
 
-        {/* Premium Animated Thinking State */}
+        {/* Resumable Interrupted Generation Banner */}
+        {!isTeachingRequestActive && resumableSession && (
+          <div
+            className="cognora-conversation__resume-banner"
+            data-testid="progressive-resume-banner"
+            style={{
+              padding: "10px 12px",
+              marginBottom: "8px",
+              borderRadius: "10px",
+              background: "rgba(99, 102, 241, 0.1)",
+              border: "1px solid rgba(99, 102, 241, 0.28)",
+              fontSize: "12px",
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: "4px" }}>
+              Interrupted generation saved ({resumableSession.completedUnitIds.length}/
+              {resumableSession.units.length} sections completed)
+            </div>
+            <div style={{ opacity: 0.8, marginBottom: "8px" }}>
+              {resumableSession.blueprint?.title || resumableSession.originalPrompt.slice(0, 64)}
+            </div>
+            <div style={{ display: "flex", gap: "8px" }}>
+              {onResumeGeneration && (
+                <button
+                  type="button"
+                  className="cognora-error-state__retry-btn"
+                  onClick={onResumeGeneration}
+                >
+                  Resume
+                </button>
+              )}
+              {onDiscardResumableSession && (
+                <button
+                  type="button"
+                  className="cognora-error-state__retry-btn"
+                  style={{ opacity: 0.75 }}
+                  onClick={onDiscardResumableSession}
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Real Orchestration Progress / Thinking State */}
         {isTeachingRequestActive && (
-          <div className="cognora-conversation__thinking">
+          <div className="cognora-conversation__thinking" data-testid="progressive-status-card">
             <div className="cognora-thinking-state">
               <div className="cognora-thinking-state__orb-wrapper">
                 <div className="cognora-thinking-state__orb-pulse" />
                 <div className="cognora-thinking-state__orb-core" />
               </div>
-              <div className="cognora-thinking-state__copy">
+              <div className="cognora-thinking-state__copy" style={{ flex: 1 }}>
                 <div className="cognora-thinking-state__heading">
-                  <span>Thinking</span>
+                  <span>
+                    {generationProgress
+                      ? generationProgress.phase === "PLANNING" || generationProgress.phase === "PLAN_VALIDATION"
+                        ? "Planning"
+                        : generationProgress.phase === "UNIT_RETRYING"
+                        ? "Recovering"
+                        : generationProgress.phase === "FINAL_VALIDATION" || generationProgress.phase === "FINALIZATION"
+                        ? "Finalizing"
+                        : "Generating"
+                      : "Thinking"}
+                  </span>
                   <span className="cognora-thinking-state__dots">
                     <span />
                     <span />
@@ -210,9 +289,57 @@ export const SmartZeroConversation: React.FC<SmartZeroConversationProps> = ({
                   </span>
                 </div>
                 <div className="cognora-thinking-state__subheading">
-                  Building your visual explanation
+                  {generationProgress?.statusMessage || "Building your visual explanation"}
                 </div>
+                {generationProgress && generationProgress.totalUnits > 1 && (
+                  <div style={{ marginTop: "6px" }}>
+                    <div
+                      style={{
+                        fontSize: "11px",
+                        opacity: 0.78,
+                        marginBottom: "3px",
+                        display: "flex",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <span>
+                        Section {Math.min(generationProgress.completedUnitIds.length + 1, generationProgress.totalUnits)} of{" "}
+                        {generationProgress.totalUnits}
+                        {generationProgress.retryAttempt ? ` · Retry ${generationProgress.retryAttempt}` : ""}
+                      </span>
+                      <span>{generationProgress.progressPercent}%</span>
+                    </div>
+                    <div
+                      style={{
+                        height: "4px",
+                        borderRadius: "999px",
+                        background: "rgba(148, 163, 184, 0.25)",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${generationProgress.progressPercent}%`,
+                          height: "100%",
+                          background: "currentColor",
+                          transition: "width 180ms ease",
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
+              {onCancelGeneration && (
+                <button
+                  type="button"
+                  className="cognora-error-state__retry-btn"
+                  style={{ marginLeft: "8px", alignSelf: "center" }}
+                  onClick={onCancelGeneration}
+                  aria-label="Cancel generation"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -260,17 +387,34 @@ export const SmartZeroConversation: React.FC<SmartZeroConversationProps> = ({
                 <p className="cognora-error-state__message">
                   {errorMessage || "Your visual lesson could not be generated."}
                 </p>
-                {onRetry && (
-                  <button
-                    type="button"
-                    className="cognora-error-state__retry-btn"
-                    onClick={onRetry}
-                    disabled={isTeachingRequestActive}
-                  >
-                    <IconReplay size={13} />
-                    <span>Retry</span>
-                  </button>
-                )}
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  {onRetryFailedUnit &&
+                    generationProgress?.failedUnitIds &&
+                    generationProgress.failedUnitIds.length > 0 && (
+                      <button
+                        type="button"
+                        className="cognora-error-state__retry-btn"
+                        onClick={() =>
+                          onRetryFailedUnit(generationProgress.failedUnitIds[0])
+                        }
+                        disabled={isTeachingRequestActive}
+                      >
+                        <IconReplay size={13} />
+                        <span>Retry Failed Section</span>
+                      </button>
+                    )}
+                  {onRetry && (
+                    <button
+                      type="button"
+                      className="cognora-error-state__retry-btn"
+                      onClick={onRetry}
+                      disabled={isTeachingRequestActive}
+                    >
+                      <IconReplay size={13} />
+                      <span>Retry</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}

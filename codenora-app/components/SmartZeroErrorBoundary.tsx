@@ -1,4 +1,6 @@
 import React from "react";
+import { SZ_LAYERS } from "../src/platform/constants/layers";
+import { glassSurfaceStyle, SZ_GLASS } from "../src/platform/constants/liquidGlass";
 
 export interface SmartZeroErrorBoundaryProps {
   children: React.ReactNode;
@@ -52,25 +54,24 @@ export class SmartZeroErrorBoundary extends React.Component<
 
       return (
         <div
-          className="cognora-error-boundary"
+          className="cognora-error-boundary sz-glass-modal"
           style={{
-            padding: "12px 16px",
-            borderRadius: "12px",
-            background: "rgba(248, 113, 113, 0.12)",
-            backdropFilter: "blur(16px)",
-            WebkitBackdropFilter: "blur(16px)",
-            border: "1px solid rgba(248, 113, 113, 0.3)",
-            color: "#f87171",
-            fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+            ...glassSurfaceStyle("modal"),
+            padding: "14px 18px",
+            borderRadius: SZ_GLASS.radiusMd,
+            background:
+              "linear-gradient(145deg, rgba(254, 242, 242, 0.88), rgba(254, 226, 226, 0.72))",
+            border: "1px solid rgba(248, 113, 113, 0.45)",
+            color: "#b91c1c",
             fontSize: "13px",
-            lineHeight: "1.4",
+            lineHeight: "1.45",
             display: "flex",
             flexDirection: "column",
             gap: "8px",
             margin: "8px",
-            maxWidth: "360px",
-            boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)",
-            zIndex: 9999,
+            maxWidth: "380px",
+            position: "relative",
+            zIndex: SZ_LAYERS.CRITICAL_OVERLAYS,
           }}
         >
           <div
@@ -81,7 +82,11 @@ export class SmartZeroErrorBoundary extends React.Component<
               fontWeight: 600,
             }}
           >
-            <span style={{ fontSize: "14px" }}>⚠️</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
             <span>
               {this.props.componentName || "Smart Zero Component"} Recovered
             </span>

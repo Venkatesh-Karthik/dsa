@@ -2,8 +2,8 @@
 @use "./theme";
 
 :root {
-  --zIndex-canvas: 1;
-  --zIndex-interactiveCanvas: 2;
+  --zIndex-canvas: var(--sz-layer-canvas-content, 1);
+  --zIndex-interactiveCanvas: var(--sz-layer-decorations, 2);
   --zIndex-svgLayer: 3;
   --zIndex-wysiwyg: 3;
   --zIndex-canvasButtons: 3;
@@ -14,16 +14,17 @@
   --zIndex-hyperlinkContainer: 7;
   --zIndex-cursorHint: 8;
 
-  --zIndex-ui-bottom: 60;
-  --zIndex-ui-context-menu: 90;
-  --zIndex-ui-styles-popup: 100;
-  --zIndex-ui-top: 100;
-  --zIndex-ui-main-menu: 110;
-  --zIndex-ui-library: 120;
+  --zIndex-ui-bottom: var(--sz-layer-floating-controls, 60);
+  --zIndex-ui-context-menu: var(--sz-layer-popovers, 450);
+  --zIndex-ui-styles-popup: var(--sz-layer-popovers, 450);
+  --zIndex-ui-top: var(--sz-layer-navigation, 100);
+  --zIndex-ui-main-menu: var(--sz-layer-popovers, 450);
+  --zIndex-ui-library: var(--sz-layer-panels, 300);
 
-  --zIndex-modal: 1000;
-  --zIndex-popup: 1001;
-  --zIndex-toast: 999999;
+  --zIndex-modal: var(--sz-layer-modal-dialog, 1401);
+  --zIndex-popup: var(--sz-layer-popovers, 450);
+  --zIndex-toast: var(--sz-layer-toasts, 2000);
+  --zIndex-drag-ghost: var(--sz-layer-system, 3000);
 
   --sab: env(safe-area-inset-bottom);
   --sal: env(safe-area-inset-left);

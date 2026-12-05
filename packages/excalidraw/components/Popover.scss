@@ -1,7 +1,7 @@
 .excalidraw {
   .popover {
     position: absolute;
-    z-index: 10;
+    z-index: var(--zIndex-popup, 450);
     outline: none;
   }
 }

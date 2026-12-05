@@ -15,6 +15,7 @@
 import React from "react";
 
 import type { ScreenRect, LeaderLineGeometry } from "./leader-line-geometry";
+import { SZ_LAYERS } from "../src/platform/constants/layers";
 
 export interface SemanticTeachingCalloutProps {
   title?: string;
@@ -67,7 +68,7 @@ export const SemanticTeachingCallout: React.FC<
             height: `${targetRect.height + 8}px`,
             pointerEvents: "none",
             borderRadius: "10px",
-            zIndex: 22,
+            zIndex: SZ_LAYERS.STICKY_CONTENT + 2,
           }}
           aria-hidden="true"
         />
@@ -86,7 +87,7 @@ export const SemanticTeachingCallout: React.FC<
               height: `${sRect.height + 6}px`,
               pointerEvents: "none",
               borderRadius: "8px",
-              zIndex: 21,
+              zIndex: SZ_LAYERS.STICKY_CONTENT + 1,
             }}
             aria-hidden="true"
           />
@@ -103,7 +104,7 @@ export const SemanticTeachingCallout: React.FC<
             width: "100%",
             height: "100%",
             pointerEvents: "none",
-            zIndex: 23,
+            zIndex: SZ_LAYERS.STICKY_CONTENT + 3,
             overflow: "visible",
           }}
           aria-hidden="true"
@@ -159,7 +160,7 @@ export const SemanticTeachingCallout: React.FC<
           transform: `translate3d(${x}px, ${y}px, 0)`,
           width: cardWidth ? `${cardWidth}px` : undefined,
           maxWidth: cardWidth ? `${cardWidth}px` : "320px",
-          zIndex: 25,
+          zIndex: SZ_LAYERS.STICKY_CONTENT + 5,
         }}
         data-purpose="compact-teaching-callout"
         role="region"

@@ -1,6 +1,9 @@
 import React, { useEffect } from "react";
 
 import type { CommandRiskLevel } from "../ai/commands/command-types";
+import { SZ_LAYERS } from "../src/platform/constants/layers";
+import { glassSurfaceStyle, SZ_GLASS } from "../src/platform/constants/liquidGlass";
+import { SmartZeroPortal } from "../src/platform/ui/SmartZeroPortal";
 
 export interface SmartZeroCommandPreviewProps {
   isOpen: boolean;
@@ -89,35 +92,32 @@ export const SmartZeroCommandPreview: React.FC<SmartZeroCommandPreviewProps> = (
         };
 
   return (
-    <div
-      ref={containerRef}
-      className="cognora-command-preview-overlay"
-      style={{
-        position: "fixed",
-        zIndex: 1000,
-        left: position?.x
-          ? `${Math.min(winWidth - 360, Math.max(20, position.x))}px`
-          : "50%",
-        top: position?.y
-          ? `${Math.min(winHeight - 200, Math.max(20, position.y))}px`
-          : "75%",
-        transform: position ? "none" : "translate(-50%, -50%)",
-        minWidth: "320px",
-        maxWidth: "420px",
-        background: "rgba(255, 255, 255, 0.88)",
-        backdropFilter: "blur(24px) saturate(180%)",
-        WebkitBackdropFilter: "blur(24px) saturate(180%)",
-        border: "1px solid rgba(255, 255, 255, 0.6)",
-        borderRadius: "16px",
-        boxShadow:
-          "0 20px 40px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(15, 23, 42, 0.06)",
-        padding: "16px",
-        fontFamily: "Inter, system-ui, -apple-system, sans-serif",
-        color: "#0f172a",
-        pointerEvents: "auto",
-        transition: "all 0.2s cubic-bezier(0.16, 1, 0.3, 1)",
-      }}
+    <SmartZeroPortal
+      ownerDocument={containerRef.current?.ownerDocument}
+      ownerWindow={ownerWin ?? undefined}
     >
+      <div
+        ref={containerRef}
+        className="cognora-command-preview-overlay sz-glass-modal"
+        style={{
+          ...glassSurfaceStyle("modal"),
+          position: "fixed",
+          zIndex: SZ_LAYERS.COMMAND_PALETTE,
+          left: position?.x
+            ? `${Math.min(winWidth - 360, Math.max(20, position.x))}px`
+            : "50%",
+          top: position?.y
+            ? `${Math.min(winHeight - 200, Math.max(20, position.y))}px`
+            : "75%",
+          transform: position ? "none" : "translate(-50%, -50%)",
+          minWidth: "320px",
+          maxWidth: "420px",
+          borderRadius: SZ_GLASS.radiusMd,
+          padding: "16px",
+          pointerEvents: "auto",
+          transition: "all var(--sz-duration-base) var(--sz-ease-liquid)",
+        }}
+      >
       {/* Header with Risk Badge */}
       <div
         style={{
@@ -128,7 +128,9 @@ export const SmartZeroCommandPreview: React.FC<SmartZeroCommandPreviewProps> = (
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <span style={{ fontSize: "16px" }}>⚡</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="#2563eb" stroke="#2563eb" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+          </svg>
           <span style={{ fontWeight: 600, fontSize: "14px" }}>
             Command Preview
           </span>
@@ -284,7 +286,8 @@ export const SmartZeroCommandPreview: React.FC<SmartZeroCommandPreviewProps> = (
           Execute (Enter)
         </button>
       </div>
-    </div>
+      </div>
+    </SmartZeroPortal>
   );
 };
 

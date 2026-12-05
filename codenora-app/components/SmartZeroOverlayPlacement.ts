@@ -42,6 +42,8 @@ export interface OverlayPlacementInput {
   containerRect: { width: number; height: number };
   cardDimensions: { width: number; height: number };
   targetElementId?: string | null;
+  resolvedTargetElementId?: string | null;
+  containerOffset?: { left: number; top: number } | null;
   sceneElements?: readonly {
     id: string;
     x: number;
@@ -49,6 +51,7 @@ export interface OverlayPlacementInput {
     width: number;
     height: number;
     type: string;
+    points?: readonly (readonly [number, number])[];
     isDeleted?: boolean;
     customData?: Record<string, any>;
   }[];
@@ -120,33 +123,33 @@ export function getUIObstacles(
   const centerX = activeAreaW / 2;
 
   return {
-    // Top Navbar
-    navbar: makeScreenRect(0, 0, containerWidth, 84),
+    // Top Navbar + guest/notebook toolbar safe zone
+    navbar: makeScreenRect(0, 0, containerWidth, 148),
     // Right Inspector Panel (384px + margins)
     inspector: isInspectorOpen
       ? makeScreenRect(containerWidth - 410, 76, 410, containerHeight - 90)
       : null,
     // Canvas Studio (when open, left: 84, top: 96, width: 320, height bounded)
     studio: isStudioOpen
-      ? makeScreenRect(80, 90, 330, Math.min(600, containerHeight - 200))
+      ? makeScreenRect(76, 84, 345, Math.min(640, containerHeight - 170))
       : null,
-    // Bottom Composer & Playback Region
+    // Bottom Composer, Suggestion Chips & Playback Region (tracks actual playback + prompt chrome top at containerHeight - 266)
     composer: makeScreenRect(
-      Math.max(80, centerX - 340),
-      containerHeight - 150,
-      680,
-      150,
+      Math.max(40, centerX - 420),
+      containerHeight - 172,
+      Math.min(840, containerWidth - 80),
+      172,
     ),
     playbackBar: makeScreenRect(
-      Math.max(80, centerX - 260),
-      containerHeight - 110,
-      520,
-      75,
+      Math.max(40, centerX - 400),
+      containerHeight - 266,
+      Math.min(800, Math.max(360, activeAreaW - 80)),
+      118,
     ),
     // Floating Left Toolbar
     toolbar: makeScreenRect(16, 90, 68, 380),
-    // Bottom-left Zoom Controls
-    zoomControls: makeScreenRect(16, containerHeight - 80, 180, 70),
+    // Bottom-left Zoom & Pages Controls
+    zoomControls: makeScreenRect(16, containerHeight - 120, 260, 110),
   };
 }
 
@@ -157,6 +160,8 @@ export function extractProtectedSceneElements(
   sceneElements: OverlayPlacementInput["sceneElements"],
   appState: OverlayPlacementInput["appState"],
   targetElementId?: string | null,
+  resolvedTargetElementId?: string | null,
+  containerOffset?: { left: number; top: number } | null,
 ): ProtectedSceneElement[] {
   if (!sceneElements || sceneElements.length === 0) {
     return [];
@@ -165,8 +170,8 @@ export function extractProtectedSceneElements(
   const zoom = appState.zoom.value;
   const scrollX = appState.scrollX;
   const scrollY = appState.scrollY;
-  const offsetLeft = appState.offsetLeft ?? 0;
-  const offsetTop = appState.offsetTop ?? 0;
+  const offsetLeft = (appState.offsetLeft ?? 0) - (containerOffset?.left ?? 0);
+  const offsetTop = (appState.offsetTop ?? 0) - (containerOffset?.top ?? 0);
 
   const protectedElements: ProtectedSceneElement[] = [];
 
@@ -181,18 +186,60 @@ export function extractProtectedSceneElements(
       continue;
     }
 
-    const screenX = (el.x + scrollX) * zoom + offsetLeft;
-    const screenY = (el.y + scrollY) * zoom + offsetTop;
-    const screenW = el.width * zoom;
-    const screenH = el.height * zoom;
+    // Compute accurate bounding box in scene space (handles arrows/lines with negative deltas)
+    let sceneX = el.x;
+    let sceneY = el.y;
+    let sceneW = el.width;
+    let sceneH = el.height;
+    if (
+      (el.type === "arrow" || el.type === "line") &&
+      Array.isArray(el.points) &&
+      el.points.length > 0
+    ) {
+      let minPx = Infinity;
+      let minPy = Infinity;
+      let maxPx = -Infinity;
+      let maxPy = -Infinity;
+      for (const pt of el.points) {
+        if (pt[0] < minPx) minPx = pt[0];
+        if (pt[1] < minPy) minPy = pt[1];
+        if (pt[0] > maxPx) maxPx = pt[0];
+        if (pt[1] > maxPy) maxPy = pt[1];
+      }
+      if (isFinite(minPx)) {
+        sceneX = el.x + minPx;
+        sceneY = el.y + minPy;
+        sceneW = Math.max(4, maxPx - minPx);
+        sceneH = Math.max(4, maxPy - minPy);
+      }
+    }
 
-    const isTarget = Boolean(
-      targetElementId &&
-        (el.id === targetElementId ||
-          el.customData?.dslId === targetElementId ||
-          el.customData?.nodeId === targetElementId ||
-          el.customData?.dslId?.endsWith(`-${targetElementId}`)),
-    );
+    const screenX = (sceneX + scrollX) * zoom + offsetLeft;
+    const screenY = (sceneY + scrollY) * zoom + offsetTop;
+    const screenW = Math.abs(sceneW) * zoom;
+    const screenH = Math.abs(sceneH) * zoom;
+
+    const isPrimaryShape =
+      el.type === "rectangle" ||
+      el.type === "ellipse" ||
+      el.type === "diamond";
+    const subRole = el.customData?.subRole;
+    const isSecondarySubEl =
+      subRole === "badge" || subRole === "value" || subRole === "index";
+
+    const isTarget = resolvedTargetElementId
+      ? el.id === resolvedTargetElementId
+      : Boolean(
+          targetElementId &&
+            !isSecondarySubEl &&
+            el.type !== "arrow" &&
+            el.type !== "line" &&
+            (el.id === targetElementId ||
+              el.customData?.dslId === targetElementId ||
+              el.customData?.nodeId === targetElementId ||
+              (isPrimaryShape &&
+                el.customData?.dslId?.endsWith(`-${targetElementId}`))),
+        );
 
     let type: ProtectedSceneElement["type"] = "other";
     if (isTarget) {
@@ -232,6 +279,8 @@ export function computeIntelligentOverlayPosition(
     containerRect,
     cardDimensions,
     targetElementId,
+    resolvedTargetElementId,
+    containerOffset,
     sceneElements,
     appState,
     isInspectorOpen = false,
@@ -247,11 +296,11 @@ export function computeIntelligentOverlayPosition(
   );
   const cardH = Math.max(cardDimensions.height || 96, 96);
 
-  // 1. Determine usable screen margins (accommodate Canvas Studio when open)
-  const minSafeX = isStudioOpen ? 420 : 24;
+  // 1. Determine usable screen margins (accommodate Canvas Studio, floating left toolbar, navbar, and bottom composer)
+  const minSafeX = isStudioOpen ? 435 : 96;
   const maxSafeX = isInspectorOpen ? containerW - 420 : containerW - 24;
-  const minSafeY = 88; // Below navbar
-  const maxSafeY = containerH - 24;
+  const minSafeY = 148; // Below top navbar + guest/notebook toolbar
+  const maxSafeY = containerH - 268; // Strictly above playback bar, chips & bottom composer
 
   // 2. Identify UI obstacles
   const uiObstacles = getUIObstacles(
@@ -266,6 +315,8 @@ export function computeIntelligentOverlayPosition(
     sceneElements,
     appState,
     targetElementId,
+    resolvedTargetElementId,
+    containerOffset,
   );
 
   // Find target element rect if available
@@ -477,53 +528,177 @@ export function computeIntelligentOverlayPosition(
     }
   }
 
-  // Stable Peripheral Quadrants (always available safe havens)
+  // Stable Peripheral Quadrants + Adaptive Free-Space Grid (ensures zero overlap even on horizontal/flat or vertical rows)
+  const usableW = Math.max(cardW, maxSafeX - minSafeX - cardW);
+  const usableH = Math.max(cardH, maxSafeY - minSafeY - cardH);
+  const bandXs = [
+    minSafeX + 8,
+    minSafeX + usableW * 0.5,
+    maxSafeX - cardW - 12,
+  ];
+  const bandYs = [
+    minSafeY + 8,
+    minSafeY + usableH * 0.35,
+    minSafeY + usableH * 0.7,
+    maxSafeY - cardH - 8,
+  ];
+
   candidates.push(
     // Top-Right Free Space (left of inspector)
     {
-      x: maxSafeX - cardW - 20,
-      y: minSafeY + 16,
-      placement: "floating",
-      preferenceBonus: 0,
-    },
-    // Middle-Left Free Space (right of toolbar / studio)
-    {
-      x: minSafeX + (isStudioOpen ? 16 : 84),
-      y: Math.max(minSafeY + 20, containerH / 2 - cardH / 2),
-      placement: "floating",
-      preferenceBonus: 0,
-    },
-    // Middle-Right Free Space
-    {
-      x: maxSafeX - cardW - 20,
-      y: Math.max(minSafeY + 20, containerH / 2 - cardH / 2),
+      x: maxSafeX - cardW - 16,
+      y: minSafeY + 12,
       placement: "floating",
       preferenceBonus: 0,
     },
     // Top-Left Free Space
     {
-      x: minSafeX + (isStudioOpen ? 16 : 84),
-      y: minSafeY + 16,
+      x: minSafeX + 12,
+      y: minSafeY + 12,
       placement: "floating",
       preferenceBonus: 0,
     },
-    // Bottom-Left (above zoom controls)
+    // Top-Center Free Space (ideal above flat horizontal rows)
     {
-      x: minSafeX + (isStudioOpen ? 16 : 84),
-      y: containerH - cardH - 180,
+      x: minSafeX + usableW * 0.5,
+      y: minSafeY + 12,
       placement: "floating",
-      preferenceBonus: 0,
+      preferenceBonus: 2,
+    },
+    // Middle-Left Free Space (right of toolbar / studio)
+    {
+      x: minSafeX + 12,
+      y: Math.max(minSafeY + 12, containerH / 2 - cardH / 2),
+      placement: "floating",
+      preferenceBonus: 5,
+    },
+    // Middle-Right Free Space
+    {
+      x: maxSafeX - cardW - 16,
+      y: Math.max(minSafeY + 12, containerH / 2 - cardH / 2),
+      placement: "floating",
+      preferenceBonus: 5,
+    },
+    // Bottom-Left (above zoom controls & composer)
+    {
+      x: minSafeX + 12,
+      y: maxSafeY - cardH - 8,
+      placement: "floating",
+      preferenceBonus: 4,
+    },
+    // Bottom-Right (above tools button, left of inspector)
+    {
+      x: maxSafeX - cardW - 16,
+      y: maxSafeY - cardH - 8,
+      placement: "floating",
+      preferenceBonus: 4,
     },
   );
 
-  // Previous position candidate (favors stability across transitions if collision-free)
+  // Full 5x5 free-space grid across usable canvas for congested mid-screen layouts
+  const gridSteps = [0, 0.25, 0.5, 0.75, 1];
+  for (const fx of gridSteps) {
+    for (const fy of gridSteps) {
+      const gx = minSafeX + 8 + Math.max(0, usableW - 16) * fx;
+      const gy = minSafeY + 8 + Math.max(0, usableH - 16) * fy;
+      candidates.push({
+        x: gx,
+        y: gy,
+        placement: "floating",
+        preferenceBonus: 12,
+      });
+    }
+  }
+
+  // Helper: tests whether the callout->target leader stem crosses a protected rect
+  const segmentIntersectsScreenRect = (
+    p1: { x: number; y: number },
+    p2: { x: number; y: number },
+    rect: ScreenRect,
+    padding = 4,
+  ): boolean => {
+    const minX = rect.left - padding;
+    const maxX = rect.right + padding;
+    const minY = rect.top - padding;
+    const maxY = rect.bottom + padding;
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const p = [-dx, dx, -dy, dy];
+    const q = [p1.x - minX, maxX - p1.x, p1.y - minY, maxY - p1.y];
+    let u1 = 0;
+    let u2 = 1;
+    for (let i = 0; i < 4; i++) {
+      if (p[i] === 0) {
+        if (q[i] < 0) return false;
+      } else {
+        const t = q[i] / p[i];
+        if (p[i] < 0 && u1 < t) u1 = t;
+        else if (p[i] > 0 && u2 > t) u2 = t;
+      }
+    }
+    return u1 <= u2 && u1 < 0.99 && u2 > 0.01;
+  };
+
+  const countLeaderCrossings = (
+    candRect: ScreenRect,
+  ): { crossedNodes: number; crossedLabels: number } => {
+    if (!targetRect) return { crossedNodes: 0, crossedLabels: 0 };
+    const candCx = candRect.left + candRect.width / 2;
+    const candCy = candRect.top + candRect.height / 2;
+    // Clamp leader anchor to closest point on card perimeter
+    const startPt = {
+      x: Math.max(candRect.left, Math.min(targetCenterX, candRect.right)),
+      y: Math.max(candRect.top, Math.min(targetCenterY, candRect.bottom)),
+    };
+    const endPt = { x: targetCenterX, y: targetCenterY };
+    if (
+      Math.hypot(candCx - targetCenterX, candCy - targetCenterY) < 1
+    ) {
+      return { crossedNodes: 0, crossedLabels: 0 };
+    }
+    let crossedNodes = 0;
+    let crossedLabels = 0;
+    for (const prot of protectedElements) {
+      if (prot.type === "node") {
+        if (segmentIntersectsScreenRect(startPt, endPt, prot.rect, 4)) {
+          crossedNodes++;
+        }
+      } else if (prot.type === "label") {
+        if (segmentIntersectsScreenRect(startPt, endPt, prot.rect, 2)) {
+          crossedLabels++;
+        }
+      }
+    }
+    return { crossedNodes, crossedLabels };
+  };
+
+  // Previous position candidate (only anchor if reasonably close to target so
+  // progressive steps don't stay pinned on the opposite side of the diagram)
   if (input.previousPosition) {
-    candidates.push({
-      x: input.previousPosition.x,
-      y: input.previousPosition.y,
-      placement: "floating",
-      preferenceBonus: -60,
-    });
+    const prevCenterX = input.previousPosition.x + cardW / 2;
+    const prevCenterY = input.previousPosition.y + cardH / 2;
+    const prevDistToTarget = Math.hypot(
+      prevCenterX - targetCenterX,
+      prevCenterY - targetCenterY,
+    );
+    const prevRect = makeScreenRect(
+      input.previousPosition.x,
+      input.previousPosition.y,
+      cardW,
+      cardH,
+    );
+    const prevCrossings = countLeaderCrossings(prevRect);
+    if (
+      (!targetRect || prevDistToTarget < 340) &&
+      prevCrossings.crossedNodes === 0
+    ) {
+      candidates.push({
+        x: input.previousPosition.x,
+        y: input.previousPosition.y,
+        placement: "floating",
+        preferenceBonus: -25,
+      });
+    }
   }
 
   // 5. Score candidates with HARD COLLISION GATE
@@ -567,7 +742,7 @@ export function computeIntelligentOverlayPosition(
       ? getRectOverlapArea(candRect, uiObstacles.zoomControls)
       : 0;
 
-    const bottomOverlap = Math.max(0, candTop + cardH - (containerH - 145));
+    const bottomOverlap = Math.max(0, candTop + cardH - (containerH - 268));
 
     const totalUIOverlap =
       navOverlap +
@@ -632,17 +807,20 @@ export function computeIntelligentOverlayPosition(
         (hasLabelCollision ? 5_000_000 : 0) +
         (totalUIOverlap + totalElementOverlap) * 10_000;
     } else {
-      // Distance reward: closest collision-free candidate wins
+      // Distance reward + leader-stem clarity penalty: closest collision-free,
+      // non-crossing candidate wins
       const candCenterX = candRect.left + candRect.width / 2;
       const candCenterY = candRect.top + candRect.height / 2;
       const distToTarget = Math.hypot(
         candCenterX - targetCenterX,
         candCenterY - targetCenterY,
       );
-      score += distToTarget * 0.15;
+      const { crossedNodes, crossedLabels } = countLeaderCrossings(candRect);
+      score +=
+        distToTarget * 0.15 + crossedNodes * 350 + crossedLabels * 120;
 
-      // Temporal continuity bonus (subtle anchor, never overrides primary spatial safety)
-      if (input.previousPosition) {
+      // Temporal continuity bonus (only when clean and near target)
+      if (input.previousPosition && crossedNodes === 0 && distToTarget < 340) {
         const distToPrev = Math.hypot(
           candRect.left - input.previousPosition.x,
           candRect.top - input.previousPosition.y,

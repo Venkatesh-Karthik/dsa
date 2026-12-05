@@ -10,13 +10,14 @@
 
 .cognora-customizer-panel {
   position: absolute;
-  left: 84px;
-  top: 96px;
+  left: 78px;
+  top: 76px;
   width: 320px;
-  max-height: calc(100vh - 240px);
+  max-width: calc(100vw - 96px);
+  max-height: calc(100vh - 170px);
   overflow-y: auto;
   overflow-x: hidden;
-  z-index: 55;
+  z-index: var(--sz-layer-panels, 300);
 
   /* Backward compatibility when mounted inside toolbar */
   .cognora-drawing-toolbar & {
@@ -34,10 +35,10 @@
   box-shadow: var(--cognora-glass-shadow-floating),
     var(--cognora-glass-highlight);
   border-radius: 22px;
-  padding: 13px 15px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   color: #0f172a;
   font-family: var(--cognora-font-sans, "Inter", sans-serif);
   animation: cognoraCustomizerEnter 0.22s var(--cognora-liquid-ease);
@@ -54,12 +55,22 @@
     border-radius: 4px;
   }
 
-  /* Header */
+  /* Sticky Header */
   &__header {
+    position: sticky;
+    top: -14px;
+    margin: -14px -16px 0 -16px;
+    padding: 14px 16px 8px 16px;
+    background: var(--sz-glass-bg-primary);
+    backdrop-filter: var(--sz-glass-filter-floating);
+    -webkit-backdrop-filter: var(--sz-glass-filter-floating);
+    border-bottom: 1px solid var(--sz-glass-border-ambient);
+    border-top-left-radius: 22px;
+    border-top-right-radius: 22px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-bottom: 6px;
+    z-index: var(--sz-layer-sticky, 15);
   }
 
   &__title-wrap {

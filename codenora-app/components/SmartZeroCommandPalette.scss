@@ -12,22 +12,16 @@
   right: 0;
   max-width: 640px;
   margin: 0 auto;
-  background: var(--cognora-glass-surface-strong, rgba(255, 255, 255, 0.85));
-  backdrop-filter: blur(var(--cognora-glass-blur-lg, 20px)) saturate(180%);
-  -webkit-backdrop-filter: blur(var(--cognora-glass-blur-lg, 20px))
-    saturate(180%);
-  border: 1px solid var(--cognora-glass-border, rgba(255, 255, 255, 0.75));
-  box-shadow: var(
-      --cognora-glass-shadow-floating,
-      0 24px 48px -8px rgba(15, 23, 42, 0.14)
-    ),
-    var(
-      --cognora-glass-highlight,
-      inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.92)
-    );
-  border-radius: var(--cognora-radius-lg, 24px);
+  background: var(--sz-glass-bg-modal, var(--cognora-glass-surface-strong));
+  backdrop-filter: var(--sz-glass-filter-modal, blur(20px) saturate(165%));
+  -webkit-backdrop-filter: var(--sz-glass-filter-modal, blur(20px) saturate(165%));
+  border: 1px solid var(--sz-glass-border-rim);
+  border-bottom-color: var(--sz-glass-border-ambient);
+  border-right-color: var(--sz-glass-border-chromatic);
+  box-shadow: var(--sz-glass-shadow-modal), var(--sz-glass-specular-lg);
+  border-radius: var(--sz-radius-lg, 22px);
   overflow: hidden;
-  z-index: 999;
+  z-index: var(--sz-layer-command-palette, 1200);
   display: flex;
   flex-direction: column;
   animation: cognora-palette-in 180ms

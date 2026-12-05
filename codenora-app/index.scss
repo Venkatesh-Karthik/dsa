@@ -1,4 +1,8 @@
+@import "./styles/liquid-glass.scss";
 @import "../packages/excalidraw/css/variables.module.scss";
+@import "./components/SmartZeroStageLayout.scss";
+
+/* Authoritative UI Layer Hierarchy — synchronized in codenora-app/styles/liquid-glass.scss & layers.ts */
 
 .excalidraw {
   --color-primary-contrast-offset: #625ee0; // to offset Chubb illusion

@@ -184,7 +184,7 @@
 }
 
 .mobile-shape-actions {
-  z-index: 999;
+  z-index: var(--zIndex-ui-top, var(--sz-layer-floating-controls, 60));
   display: flex;
   flex-direction: row;
   justify-content: space-between;

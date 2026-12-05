@@ -36,7 +36,7 @@
       width: 100%;
 
       &-right {
-        z-index: 100;
+        z-index: var(--zIndex-ui-top, var(--sz-layer-floating-controls, 60));
         display: flex;
       }
     }
