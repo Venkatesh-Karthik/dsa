@@ -23,15 +23,17 @@ export class VisualCompositionPlanner {
     evidencePlan: VisualEvidencePlan,
   ): VisualCompositionPlan {
     const entities =
-      model.world?.entities ||
-      (Array.isArray(model.states?.[0]?.entities)
-        ? model.states[0].entities
-        : Array.from(model.states?.[0]?.entities?.values() || []));
+      model.world?.entities && model.world.entities.length > 0
+        ? model.world.entities
+        : (Array.isArray(model.states?.[0]?.entities)
+            ? model.states[0].entities
+            : Array.from(model.states?.[0]?.entities?.values() || []));
     const relationships =
-      model.world?.relationships ||
-      (Array.isArray(model.states?.[0]?.relationships)
-        ? model.states[0].relationships
-        : Array.from(model.states?.[0]?.relationships?.values() || []));
+      model.world?.relationships && model.world.relationships.length > 0
+        ? model.world.relationships
+        : (Array.isArray(model.states?.[0]?.relationships)
+            ? model.states[0].relationships
+            : Array.from(model.states?.[0]?.relationships?.values() || []));
     const states = model.states || [];
     const transformations = model.transformations || [];
 
@@ -195,10 +197,58 @@ export class VisualCompositionPlanner {
       relTypes.has("path") ||
       relTypes.has("transition");
 
+    // Acyclic feedforward layered DAGs (multiple sources or source->sink layers with no cycles/bidir edges)
+    // render much more clearly as layered "pipeline" DAGs rather than circular hairball networks.
+    const zeroInSources = Array.from(inDegrees.values()).filter((d) => d === 0).length;
+    const zeroOutSinks = Array.from(outDegrees.values()).filter((d) => d === 0).length;
+    const adjList = new Map<string, string[]>();
+    const dfsColor = new Map<string, 0 | 1 | 2>();
+    for (const e of entities) {
+      adjList.set(e.id, []);
+      dfsColor.set(e.id, 0);
+    }
+    for (const r of relationships) {
+      if (adjList.has(r.source) && adjList.has(r.target) && r.source !== r.target) {
+        adjList.get(r.source)!.push(r.target);
+      }
+    }
+    let hasAnyDirectedCycle = false;
+    const visitDfs = (u: string): void => {
+      dfsColor.set(u, 1);
+      for (const v of adjList.get(u) || []) {
+        const c = dfsColor.get(v) ?? 0;
+        if (c === 1) hasAnyDirectedCycle = true;
+        else if (c === 0) visitDfs(v);
+      }
+      dfsColor.set(u, 2);
+    };
+    for (const e of entities) {
+      if (dfsColor.get(e.id) === 0) visitDfs(e.id);
+    }
+
+    const isLayeredPipelineWithFeedback =
+      !isCycle &&
+      !hasBidirectionalEdges &&
+      !hasExplicitGraphEntities &&
+      !hasWeightedEdges &&
+      entities.length >= 5 &&
+      (zeroInSources >= 1 || zeroOutSinks >= 1);
+
+    const isLayeredAcyclicDag =
+      !isCycle &&
+      !hasAnyDirectedCycle &&
+      !hasBidirectionalEdges &&
+      !hasExplicitGraphEntities &&
+      !hasWeightedEdges &&
+      zeroInSources >= 1 &&
+      zeroOutSinks >= 1;
+
     const hasGraphTopology =
       !hasTreeHierarchy &&
       !hasSequence &&
-      !hasTables &&
+      !isLayeredAcyclicDag &&
+      !isLayeredPipelineWithFeedback &&
+      (!hasTables || hasExplicitGraphEntities) &&
       entities.length >= 3 &&
       relationships.length >= 2 &&
       (hasExplicitGraphEntities ||
@@ -249,6 +299,18 @@ export class VisualCompositionPlanner {
       rankAxis = "horizontal"; // Actors horizontally arranged, timeline progresses top to bottom
       rationale =
         "Identified two-party/multi-actor communication: composing vertical lifelines with horizontal message connectors.";
+    } else if (hasExplicitGraphEntities && hasGraphTopology) {
+      primaryStrategy = "network";
+      if (hasTables) {
+        secondaryStrategies.push("tabular");
+      }
+      if (hasWeightedEdges || hasDecisions) {
+        secondaryStrategies.push("state-transition");
+      }
+      readingDirection = "left_to_right";
+      rankAxis = "vertical";
+      rationale =
+        "Identified primary graph/network topology with optional supporting tables: composing spatial network with secondary tabular structures.";
     } else if (hasTables) {
       primaryStrategy = "tabular";
       if (hasDecisions) {

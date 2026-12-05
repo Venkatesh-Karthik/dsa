@@ -241,6 +241,38 @@ export class SmartZeroWorldModel {
   }
 
   /**
+   * Resets all lesson/moment/conversation state to a clean baseline for a new isolated request.
+   */
+  public reset(): void {
+    this.state.generationId = "";
+    this.state.worldVersion = 0;
+    this.state.branchId = "MAIN";
+    this.state.entities.clear();
+    this.state.relationships.clear();
+    this.state.currentState = null;
+    this.state.transformations = [];
+    this.state.selectedEntityIds = [];
+    this.state.lesson = null;
+    this.state.timeline = null;
+    this.state.currentTransformation = null;
+    this.state.currentMoment = null;
+    this.state.previousMoment = null;
+    this.state.nextMoment = null;
+    this.state.visualState = null;
+    this.state.canvasBoundIds = [];
+    this.state.conversationState = [];
+    this.state.activeBranch = null;
+    this.state.activeDetour = null;
+    this.state.playbackState = {
+      status: "IDLE",
+      currentIndex: 0,
+      totalSteps: 0,
+      speed: 1.0,
+    };
+    this.notify();
+  }
+
+  /**
    * Updates active lesson and compiled timeline
    */
   public setLesson(

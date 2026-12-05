@@ -36,12 +36,41 @@ export function createGraphNode(props: GraphNodeProps): GraphNodePrimitive {
   const style = mapSemanticStateToNodeTokens(highlight);
   const groupId = `${id}-group`;
 
+  const valueStr =
+    value !== undefined && value !== null ? String(value).trim() : "";
+  const rawLabelStr = (label || "").trim();
+  // Wrap long single-line labels cleanly at word/slash boundaries so circular nodes stay compact
+  const labelStr =
+    !rawLabelStr.includes("\n") && rawLabelStr.length > 16
+      ? rawLabelStr.replace(
+          /^(.{8,18}?(?:\s+|\/))(.+)$/,
+          (_, a, b) => `${a.trimEnd()}\n${b.trimStart()}`,
+        )
+      : rawLabelStr;
+  const hasDistinctValue =
+    valueStr.length > 0 && valueStr.toLowerCase() !== rawLabelStr.toLowerCase();
+
+  const lines = labelStr ? labelStr.split("\n") : [""];
+  const maxLineLen = Math.max(...lines.map((l) => l.length), 0);
+  const estTextW = Math.ceil(
+    maxLineLen * (TOKENS.TYPOGRAPHY.NodePrimary.fontSize * 0.62),
+  );
+  const estTextH = Math.ceil(
+    Math.max(1, lines.length) *
+      (TOKENS.TYPOGRAPHY.NodePrimary.fontSize * 1.35),
+  );
+  const effectiveDiameter = Math.max(
+    diameter,
+    estTextW + 28,
+    estTextH + (hasDistinctValue ? 38 : 24),
+  );
+
   const circle = newElement({
     type: "ellipse",
     x,
     y,
-    width: diameter,
-    height: diameter,
+    width: effectiveDiameter,
+    height: effectiveDiameter,
     strokeColor: style.stroke,
     backgroundColor: style.fill,
     fillStyle: "solid",
@@ -59,13 +88,14 @@ export function createGraphNode(props: GraphNodeProps): GraphNodePrimitive {
 
   const elements: ExcalidrawElement[] = [circle];
 
-  // Primary Label (e.g. "A")
-  const primaryTextY =
-    value !== undefined ? y + diameter / 2 - 10 : y + diameter / 2;
+  // Primary Label (e.g. "A" or "Right Atrium")
+  const primaryTextY = hasDistinctValue
+    ? y + effectiveDiameter / 2 - 10
+    : y + effectiveDiameter / 2;
 
   const primaryLabel = newTextElement({
-    text: label,
-    x: x + diameter / 2,
+    text: labelStr,
+    x: x + effectiveDiameter / 2,
     y: primaryTextY,
     fontSize: TOKENS.TYPOGRAPHY.NodePrimary.fontSize,
     fontFamily: TOKENS.TYPOGRAPHY.NodePrimary.fontFamily,
@@ -81,12 +111,12 @@ export function createGraphNode(props: GraphNodeProps): GraphNodePrimitive {
   });
   elements.push(primaryLabel);
 
-  // Secondary Value (e.g. "0" or "∞")
-  if (value !== undefined) {
+  // Secondary Value (e.g. "0" or "∞") — omitted when identical to label to prevent duplicate text
+  if (hasDistinctValue) {
     const valueText = newTextElement({
-      text: String(value),
-      x: x + diameter / 2,
-      y: y + diameter / 2 + 12,
+      text: valueStr,
+      x: x + effectiveDiameter / 2,
+      y: y + effectiveDiameter / 2 + 12,
       fontSize: TOKENS.TYPOGRAPHY.NodeSecondary.fontSize,
       fontFamily: TOKENS.TYPOGRAPHY.NodeSecondary.fontFamily,
       textAlign: "center",

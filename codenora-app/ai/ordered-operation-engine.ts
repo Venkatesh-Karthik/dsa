@@ -41,10 +41,18 @@ export class OrderedOperationEngine {
       }
     }
 
-    // 2. Check for Search on Container (e.g. Binary Search)
+    // 2. Check for Binary Search on Array/Container (explicitly excluding graph/tree traversals & puzzles)
     if (
       !corpus.includes("tree") &&
       !corpus.includes("bst") &&
+      !corpus.includes("binary search tree") &&
+      !corpus.includes("bfs") &&
+      !corpus.includes("dfs") &&
+      !corpus.includes("breadth") &&
+      !corpus.includes("depth") &&
+      !corpus.includes("graph") &&
+      !corpus.includes("dijkstra") &&
+      !corpus.includes("hanoi") &&
       (corpus.includes("binary search") ||
         parsedOperations.some((op) => op.op === "search"))
     ) {
@@ -112,13 +120,20 @@ export class OrderedOperationEngine {
       }
     }
 
-    // 5. Check for Partitioning / Quick Sort
+    // 5. Check for Partitioning / Quick Sort (do NOT hijack merge/bubble/selection/insertion sorts)
+    const isNonQuickSort =
+      corpus.includes("merge") ||
+      corpus.includes("bubble") ||
+      corpus.includes("selection") ||
+      corpus.includes("insertion") ||
+      corpus.includes("heap");
     if (
-      corpus.includes("quick") ||
-      corpus.includes("lomuto") ||
-      corpus.includes("hoare") ||
-      corpus.includes("partition") ||
-      parsedOperations.some((op) => op.op === "partition" || op.op === "sort")
+      !isNonQuickSort &&
+      (corpus.includes("quick") ||
+        corpus.includes("lomuto") ||
+        corpus.includes("hoare") ||
+        corpus.includes("partition") ||
+        parsedOperations.some((op) => op.op === "partition" || op.op === "sort"))
     ) {
       if (!existingSteps || existingSteps.length < 6) {
         return true;
@@ -148,6 +163,27 @@ export class OrderedOperationEngine {
         return false;
       }
       if (hasOperationsToSynthesize) {
+        return true;
+      }
+    }
+
+    // 7. Check for Heap (Min-Heap / Max-Heap / Priority Queue)
+    if (
+      corpus.includes("heap") ||
+      corpus.includes("priority queue") ||
+      parsedOperations.some(
+        (op) => op.metadata?.target === "min" || op.metadata?.target === "max",
+      )
+    ) {
+      const hasHeapTreeSteps =
+        existingSteps &&
+        existingSteps.some((s: any) =>
+          (s.operations || s.visual_actions || []).some(
+            (op: any) => op.type === "create_tree",
+          ),
+        );
+      const minExpected = Math.max(4, Math.min(parsedOperations.length, 8));
+      if (!existingSteps || existingSteps.length < minExpected || !hasHeapTreeSteps) {
         return true;
       }
     }
@@ -220,10 +256,13 @@ export class OrderedOperationEngine {
       return this.synthesizeLruCacheSteps(concept, parsedOperations, prompt);
     }
 
-    // 2. Check for Binary Search
+    // 2. Check for Linear Binary Search (strictly excluding trees/BST)
     if (
-      corpus.includes("binary search") ||
-      parsedOperations.some((op) => op.op === "search")
+      !corpus.includes("tree") &&
+      !corpus.includes("bst") &&
+      !corpus.includes("binary search tree") &&
+      (corpus.includes("binary search") ||
+        parsedOperations.some((op) => op.op === "search"))
     ) {
       return this.synthesizeBinarySearchSteps(
         concept,
@@ -246,12 +285,19 @@ export class OrderedOperationEngine {
       );
     }
 
-    // 4. Check for Partitioning / Quick Sort
+    // 4. Check for Partitioning / Quick Sort (excluding other explicit sorting algorithms)
+    const isNonQuickSort =
+      corpus.includes("merge") ||
+      corpus.includes("bubble") ||
+      corpus.includes("selection") ||
+      corpus.includes("insertion") ||
+      corpus.includes("heap");
     if (
-      corpus.includes("quick") ||
-      corpus.includes("lomuto") ||
-      corpus.includes("hoare") ||
-      parsedOperations.some((op) => op.op === "partition" || op.op === "sort")
+      !isNonQuickSort &&
+      (corpus.includes("quick") ||
+        corpus.includes("lomuto") ||
+        corpus.includes("hoare") ||
+        parsedOperations.some((op) => op.op === "partition" || op.op === "sort"))
     ) {
       return this.synthesizeQuickSortSteps(parsedOperations, inputs, prompt);
     }

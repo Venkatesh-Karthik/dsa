@@ -34,9 +34,13 @@ import {
   cloneSceneState,
   createSceneGraphFromActions,
   normalizeEntityId,
+  purgeContainerFromGraph,
 } from "./scene-state";
 
-import { computeSceneGraphLayout } from "./layout-engine";
+import {
+  computeSceneGraphLayout,
+  type CanvasViewportConstraints,
+} from "./layout-engine";
 import { validateSceneVisualInvariants } from "./visual-validation";
 import { reconcileSceneState } from "./scene-reconciler";
 import {
@@ -47,6 +51,7 @@ import { focusOnElements } from "./ai-canvas";
 
 import {
   validateTransformationTimeline,
+  computeSemanticDiff,
   type TransformationValidationResult,
 } from "./transformation-validator";
 
@@ -67,6 +72,7 @@ import {
 import { TeachingMomentCompiler, type TeachingMoment } from "./teaching-moment";
 
 import type { AuthoritativeSemanticModel } from "./authoritative-model";
+import type { ManualCanvasOverrides } from "./canvas-semantic-sync";
 import type {
   VisualLesson,
   Transformation,
@@ -102,6 +108,8 @@ export interface CompiledTimeline {
   milestones?: any[];
   visualPlan?: VisualReasoningPlan;
   hasFramedViewport?: boolean;
+  viewport?: CanvasViewportConstraints;
+  manualOverrides?: ManualCanvasOverrides;
 }
 
 /**
@@ -111,7 +119,11 @@ export interface CompiledTimeline {
  */
 export function compileAuthoritativeTimeline(
   model: AuthoritativeSemanticModel,
-  options?: { prompt?: string; milestones?: any[] },
+  options?: {
+    prompt?: string;
+    milestones?: any[];
+    viewport?: CanvasViewportConstraints;
+  },
 ): CompiledTimeline {
   if (!model.world && model.states?.[0]) {
     model.world = {
@@ -140,17 +152,18 @@ export function compileAuthoritativeTimeline(
       sIdx,
     );
 
-    // Compute deterministic layout from graph topology
+    // Compute deterministic layout from graph topology and available viewport constraints
     const layout = computeSceneGraphLayout(
       graph,
       { x: 140, y: 120 },
       previousLayoutPositions,
+      options?.viewport,
     );
 
     // Pre-render visual invariants validation
     validateSceneVisualInvariants(graph, layout.positions, layout.bounds);
 
-    states.push(createSceneState(graph, layout.positions, layout.bounds));
+    states.push(createSceneState(graph, layout.positions, layout.bounds, sIdx));
     previousLayoutPositions = layout.positions;
 
     // Project transformation metadata
@@ -234,7 +247,36 @@ export function compileAuthoritativeTimeline(
     currentIndex: 0,
     milestones: options?.milestones || model.transformations,
     visualPlan,
+    viewport: options?.viewport,
   };
+}
+
+/**
+ * Re-computes adaptive canvas coordinates for an existing timeline when viewport
+ * dimensions or panels change, preserving all semantic states, moments, and step progress.
+ */
+export function relayoutCompiledTimeline(
+  timeline: CompiledTimeline,
+  viewport: CanvasViewportConstraints,
+): CompiledTimeline {
+  let prevPositions: Map<string, { x: number; y: number }> | undefined;
+  for (let i = 0; i < timeline.states.length; i++) {
+    const st = timeline.states[i];
+    const layout = computeSceneGraphLayout(
+      st.graph,
+      { x: 140, y: 120 },
+      prevPositions,
+      viewport,
+    );
+    st.layoutState = layout.positions;
+    st.layoutBounds = layout.bounds;
+    if (timeline.moments?.[i]) {
+      timeline.moments[i].visualState = st;
+    }
+    prevPositions = layout.positions;
+  }
+  timeline.viewport = viewport;
+  return timeline;
 }
 
 /**
@@ -265,6 +307,7 @@ export function compileVisualLesson(lesson: VisualLesson): CompiledTimeline {
       initialGraph,
       initialLayout.positions,
       initialLayout.bounds,
+      0,
     ),
   );
 
@@ -317,6 +360,7 @@ export function compileVisualLesson(lesson: VisualLesson): CompiledTimeline {
       nextGraph,
       nextLayout.positions,
       nextLayout.bounds,
+      tIdx + 1,
     );
     states.push(nextState);
 
@@ -337,36 +381,78 @@ export function compileVisualLesson(lesson: VisualLesson): CompiledTimeline {
     previousLayoutPositions = nextLayout.positions;
   }
 
-  const moments: TeachingMoment[] = states.map((st, i) => ({
-    id: meta[i]?.id || `moment-${i}`,
-    transformationId: meta[i]?.id || `t-${i}`,
-    stepIndex: i,
-    totalSteps: states.length,
-    worldVersion: i,
-    beforeWorldVersion: i > 0 ? i - 1 : 0,
-    afterWorldVersion: i,
-    beforeState: i > 0 ? states[i - 1] : st,
-    afterState: st,
-    semanticChanges: {
-      addedEntities: [],
-      removedEntities: [],
-      updatedEntities: [],
-      addedRelationships: [],
-      removedRelationships: [],
-    },
-    visualState: st,
-    affectedEntities: Array.from(st.graph.entities.keys()),
-    affectedRelationships: Array.from(st.graph.relationships.keys()),
-    title: meta[i]?.title || (i === 0 ? "Initial State" : `Step ${i}`),
-    explanation: meta[i]?.explanation || "",
-    narration: meta[i]?.explanation || "",
-    semanticFocus: {
-      type: "region",
-      entityIds: Array.from(st.graph.entities.keys()),
-    },
-    durationHint: 3000,
-    importance: "NORMAL",
-  }));
+  const moments: TeachingMoment[] = states.map((st, i) => {
+    const prevState = i > 0 ? states[i - 1] : undefined;
+    const diff = prevState ? computeSemanticDiff(prevState, st) : undefined;
+    const changedIds = diff
+      ? Array.from(
+          new Set([
+            ...diff.entityChanges.added,
+            ...diff.entityChanges.updated,
+          ]),
+        )
+      : [];
+    const highlightedIds = Array.from(st.graph.entities.values())
+      .filter((e) => {
+        const h = e.properties?.highlight;
+        return typeof h === "string" && h.length > 0 && h !== "muted" && h !== "dim";
+      })
+      .map((e) => e.id);
+    const focusIds =
+      changedIds.length > 0
+        ? changedIds
+        : highlightedIds.length > 0
+        ? highlightedIds
+        : Array.from(st.graph.entities.keys());
+    const affectedRels = diff
+      ? Array.from(
+          new Set([
+            ...diff.relationshipChanges.added,
+            ...diff.relationshipChanges.updated,
+          ]),
+        )
+      : Array.from(st.graph.relationships.keys());
+
+    return {
+      id: meta[i]?.id || `moment-${i}`,
+      transformationId: meta[i]?.id || `t-${i}`,
+      stepIndex: i,
+      totalSteps: states.length,
+      worldVersion: i,
+      beforeWorldVersion: i > 0 ? i - 1 : 0,
+      afterWorldVersion: i,
+      beforeState: prevState ?? st,
+      afterState: st,
+      semanticChanges: diff
+        ? {
+            addedEntities: diff.entityChanges.added,
+            removedEntities: diff.entityChanges.removed,
+            updatedEntities: diff.entityChanges.updated,
+            addedRelationships: diff.relationshipChanges.added,
+            removedRelationships: diff.relationshipChanges.removed,
+          }
+        : {
+            addedEntities: Array.from(st.graph.entities.keys()),
+            removedEntities: [],
+            updatedEntities: [],
+            addedRelationships: Array.from(st.graph.relationships.keys()),
+            removedRelationships: [],
+          },
+      visualState: st,
+      affectedEntities:
+        focusIds.length > 0 ? focusIds : Array.from(st.graph.entities.keys()),
+      affectedRelationships: affectedRels,
+      title: meta[i]?.title || (i === 0 ? "Initial State" : `Step ${i}`),
+      explanation: meta[i]?.explanation || "",
+      narration: meta[i]?.explanation || "",
+      semanticFocus: {
+        type: focusIds.length === 1 ? "entity" : "region",
+        entityIds: focusIds,
+      },
+      durationHint: 3000,
+      importance: "NORMAL",
+    };
+  });
 
   const syntheticModel = {
     id: lessonId,
@@ -516,6 +602,9 @@ function applyOperationToGraph(
       const rel = anyOp.relationship || anyOp;
       const from = rel.from || rel.sourceEntityId || rel.source;
       const to = rel.to || rel.targetEntityId || rel.target;
+      if (!from || !to || typeof from !== "string" || typeof to !== "string") {
+        break;
+      }
       const relId = rel.id || `edge-${from}-${to}`;
       addRelationship(graph, {
         id: relId,
@@ -619,6 +708,15 @@ function applyOperationToGraph(
       for (const node of tree.nodes) {
         const entityId = normalizeEntityId(treeId, node.id);
         const existing = graph.entities.get(entityId);
+        const rawNodeLabel =
+          typeof (node as any).label === "string" ? (node as any).label : undefined;
+        const parsedBfMatch = rawNodeLabel?.match(/bf\s*[:=]\s*([+-]?\d+)/i);
+        const parsedBalanceFactor =
+          typeof (node as any).balanceFactor === "number"
+            ? (node as any).balanceFactor
+            : parsedBfMatch
+            ? parseInt(parsedBfMatch[1], 10)
+            : existing?.properties?.balanceFactor;
 
         const entityData: SemanticEntity = {
           id: entityId,
@@ -631,6 +729,7 @@ function applyOperationToGraph(
             rawId: node.id,
             treeId,
             highlight: node.highlight ?? existing?.properties?.highlight,
+            balanceFactor: parsedBalanceFactor,
             left: node.left ? normalizeEntityId(treeId, node.left) : undefined,
             right: node.right
               ? normalizeEntityId(treeId, node.right)
@@ -673,9 +772,49 @@ function applyOperationToGraph(
           ent.properties?.treeId === treeId
         ) {
           if (!currentTreeEntityIds.has(entId)) {
-            graph.entities.delete(entId);
+            removeEntity(graph, entId);
           }
         }
+      }
+      break;
+    }
+
+    case "create_stack":
+    case "create_queue":
+    case "create_array":
+    case "create_linked_list":
+    case "create_matrix":
+    case "create_table":
+    case "create_graph": {
+      const containerId =
+        anyOp.id ||
+        (opType === "create_graph"
+          ? "graph"
+          : opType === "create_stack"
+          ? "stack"
+          : opType === "create_queue"
+          ? "queue"
+          : opType === "create_array"
+          ? "array"
+          : opType === "create_linked_list"
+          ? "list"
+          : "table-main");
+      purgeContainerFromGraph(graph, containerId);
+      const subGraph = createSceneGraphFromActions([op as any], graph.metadata);
+      for (const [id, ent] of subGraph.entities) {
+        addEntity(graph, ent);
+      }
+      for (const [id, rel] of subGraph.relationships) {
+        addRelationship(graph, rel);
+      }
+      for (const [id, ann] of subGraph.annotations) {
+        graph.annotations.set(id, ann);
+      }
+      if (subGraph.metadata?.conceptType && !graph.metadata?.conceptType) {
+        graph.metadata = {
+          ...(graph.metadata || {}),
+          conceptType: subGraph.metadata.conceptType,
+        };
       }
       break;
     }

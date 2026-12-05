@@ -58,8 +58,17 @@ export class VisualElementPlanner {
         ent.label,
       );
 
-      // In a network graph composition, generic entities default to circular GraphNodes
-      if (compositionPlan.primaryStrategy === "network" && cap.id === "GenericEntity") {
+      // In a network graph composition, untyped entities default to GraphNodes,
+      // unless explicitly marked as a legend or rectangular box
+      const isExplicitRectOrLegend =
+        ent.semanticRole === "legend" ||
+        ent.id.toLowerCase().includes("legend") ||
+        ent.properties?.shape === "rectangle";
+      if (
+        compositionPlan.primaryStrategy === "network" &&
+        cap.id === "GenericEntity" &&
+        !isExplicitRectOrLegend
+      ) {
         const graphCap = VisualCapabilityRegistry.get("GraphNode");
         if (graphCap) {
           cap = graphCap;

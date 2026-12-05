@@ -56,23 +56,89 @@ export interface ApplyVisualActionsResult {
   skippedDueToDuplicates?: boolean;
 }
 
+export interface ViewportSafeOffsets {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+}
+
+export const DEFAULT_SAFE_VIEWPORT_OFFSETS: Required<ViewportSafeOffsets> = {
+  top: 108,
+  right: 28,
+  bottom: 148,
+  left: 88,
+};
+
 /**
- * Focuses the Excalidraw viewport on the specified elements.
+ * Focuses the Excalidraw viewport on the specified elements within safe chrome insets,
+ * adapting fit so lessons use available canvas space cleanly without over-zooming tiny items
+ * or shrinking multi-node diagrams into a tiny corner.
  */
 export function focusOnElements(
   excalidrawAPI: ExcalidrawImperativeAPI,
   elements: readonly ExcalidrawElement[],
   fit: "contain" | "scale-down" = "scale-down",
+  offsets?: ViewportSafeOffsets,
 ) {
-  if (!elements.length || excalidrawAPI.isDestroyed) {
+  const active = elements.filter((el) => !el.isDeleted);
+  if (!active.length || excalidrawAPI.isDestroyed) {
     return;
   }
 
+  const appState =
+    typeof excalidrawAPI.getAppState === "function"
+      ? excalidrawAPI.getAppState()
+      : undefined;
+  const viewW =
+    appState && typeof appState.width === "number" && appState.width > 0
+      ? appState.width
+      : 1200;
+  const viewH =
+    appState && typeof appState.height === "number" && appState.height > 0
+      ? appState.height
+      : 760;
+
+  const rawTop = offsets?.top ?? DEFAULT_SAFE_VIEWPORT_OFFSETS.top;
+  const rawBottom = offsets?.bottom ?? DEFAULT_SAFE_VIEWPORT_OFFSETS.bottom;
+  const rawLeft = offsets?.left ?? DEFAULT_SAFE_VIEWPORT_OFFSETS.left;
+  const rawRight = offsets?.right ?? DEFAULT_SAFE_VIEWPORT_OFFSETS.right;
+
+  const safeOffsets: Required<ViewportSafeOffsets> = {
+    top: Math.min(rawTop, Math.round(viewH * 0.2)),
+    right: Math.min(rawRight, Math.round(viewW * 0.12)),
+    bottom: Math.min(rawBottom, Math.round(viewH * 0.22)),
+    left: Math.min(rawLeft, Math.round(viewW * 0.14)),
+  };
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const el of active) {
+    minX = Math.min(minX, el.x);
+    minY = Math.min(minY, el.y);
+    maxX = Math.max(maxX, el.x + (el.width || 0));
+    maxY = Math.max(maxY, el.y + (el.height || 0));
+  }
+  const bboxW = Math.max(1, maxX - minX);
+  const bboxH = Math.max(1, maxY - minY);
+  const availW = Math.max(200, viewW - safeOffsets.left - safeOffsets.right);
+  const availH = Math.max(180, viewH - safeOffsets.top - safeOffsets.bottom);
+  const idealZoom = Math.min(availW / bboxW, availH / bboxH);
+  // Use "contain" to gracefully expand medium diagrams into unused canvas space,
+  // while keeping "scale-down" when a single tiny shape would zoom above 1.35x.
+  const effectiveFit: "contain" | "scale-down" =
+    fit === "contain" || (idealZoom >= 0.75 && idealZoom <= 1.35)
+      ? "contain"
+      : "scale-down";
+
   try {
     excalidrawAPI.setViewport({
-      target: elements,
-      fit,
+      target: active,
+      fit: effectiveFit,
       animation: true,
+      offsets: safeOffsets,
     });
   } catch (err) {
     // eslint-disable-next-line no-console
@@ -98,7 +164,10 @@ export function clearAIOrLessonElements(
       !el.customData?.isCognora,
   );
   if (nonAIElements.length !== elements.length) {
-    excalidrawAPI.updateScene({ elements: nonAIElements });
+    excalidrawAPI.updateScene({
+      elements: nonAIElements,
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
   }
 }
 

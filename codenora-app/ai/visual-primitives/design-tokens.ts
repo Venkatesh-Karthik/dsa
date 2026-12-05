@@ -17,6 +17,9 @@ export const PALETTE = {
   slate100: "#f1f5f9",
   slate200: "#e2e8f0",
   slate300: "#cbd5e1",
+  slate400: "#94a3b8",
+  slate500: "#64748b",
+  slate600: "#475569",
   slate700: "#334155",
   slate800: "#1e293b",
   slate900: "#0f172a",
@@ -24,8 +27,25 @@ export const PALETTE = {
   // Semantic States (inferred from reference)
   blue50: "#eff6ff",
   blue100: "#dbeafe",
+  blue400: "#60a5fa",
   blue500: "#3b82f6",
   blue600: "#2563eb", // Visited (soft blue)
+
+  indigo50: "#eef2ff",
+  indigo500: "#6366f1",
+  indigo600: "#4f46e5",
+
+  violet50: "#f5f3ff",
+  violet500: "#8b5cf6",
+  violet600: "#7c3aed",
+
+  emerald50: "#ecfdf5",
+  emerald500: "#10b981",
+  emerald600: "#059669",
+
+  cyan50: "#ecfeff",
+  cyan500: "#06b6d4",
+  cyan600: "#0891b2",
 
   green50: "#f0fdf4",
   green100: "#dcfce7",

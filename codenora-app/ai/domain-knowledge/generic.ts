@@ -7,6 +7,11 @@
  */
 
 import { ExplanationEngine } from "../explanation-engine";
+import { countAuthoritativeVisibleEntities } from "../scene-state";
+import {
+  isInternalIdentifierText,
+  sanitizeVisualText,
+} from "../visual-reasoning/text-sanitizer";
 
 import type { DomainKnowledgeModule, ExtractedInspectorData } from "./types";
 import type {
@@ -134,33 +139,79 @@ export const GenericDomainModule: DomainKnowledgeModule = {
       ? Array.from(state.graph.entities.values())
       : [];
     const modelEntities = model?.entities || [];
+    const entityPool: any[] = graphEntities.length > 0 ? graphEntities : modelEntities;
 
-    let activeEntities: any[] = [];
-    if (state?.activeEntityIds && Array.isArray(state.activeEntityIds)) {
-      activeEntities = modelEntities.filter((e) =>
+    const isFocusedHighlight = (h: unknown): boolean => {
+      if (typeof h !== "string") return false;
+      const low = h.toLowerCase();
+      return (
+        low === "target" ||
+        low === "found" ||
+        low === "active" ||
+        low === "current" ||
+        low === "accent" ||
+        low === "warning" ||
+        low === "recovery"
+      );
+    };
+
+    let focusedEntities: any[] = [];
+    if (
+      state?.activeEntityIds &&
+      Array.isArray(state.activeEntityIds) &&
+      state.activeEntityIds.length > 0
+    ) {
+      focusedEntities = entityPool.filter((e) =>
         state.activeEntityIds.includes(e.id),
       );
-    } else if (graphEntities.length > 0) {
-      activeEntities = graphEntities;
-    } else if (modelEntities.length > 0) {
-      activeEntities = modelEntities;
+    }
+    if (
+      focusedEntities.length === 0 &&
+      Array.isArray(transformation?.highlights) &&
+      transformation.highlights.length > 0
+    ) {
+      focusedEntities = entityPool.filter((e) =>
+        (transformation.highlights as string[]).includes(e.id),
+      );
+    }
+    if (focusedEntities.length === 0 && entityPool.length > 0) {
+      const highlighted = entityPool.filter((e) =>
+        isFocusedHighlight(e?.properties?.highlight),
+      );
+      if (highlighted.length > 0) {
+        focusedEntities = highlighted;
+      } else {
+        focusedEntities = [entityPool[entityPool.length - 1]];
+      }
     }
 
     if (metrics.length === 0) {
+      const liveElements = (state as any)?.liveElements;
+      const expandedCount = countAuthoritativeVisibleEntities(
+        state as any,
+        Array.isArray(liveElements) ? liveElements : undefined,
+      );
+      const visibleCount = Math.max(1, expandedCount, entityPool.length);
       metrics.push({ label: "Stage", value: `Step ${stateIdx + 1}` });
       metrics.push({
         label: "Visible Elements",
-        value: Math.max(1, activeEntities.length),
+        value: visibleCount,
       });
-      if (activeEntities.length > 0) {
-        const primary = activeEntities[0];
-        const rawLabel = primary.label || primary.name || primary.id;
-        const cleanLabel = ExplanationEngine.scrubMetadata(rawLabel);
-        metrics.push({
-          label: "Current Focus",
-          value: cleanLabel,
-          badgeColor: "#2563eb",
-        });
+      if (focusedEntities.length > 0) {
+        const primary = focusedEntities[0];
+        const rawLabel =
+          (!isInternalIdentifierText(String(primary.label || "")) && primary.label) ||
+          (!isInternalIdentifierText(String(primary.name || "")) && primary.name) ||
+          primary.properties?.title ||
+          primary.id;
+        const cleanLabel = sanitizeVisualText(ExplanationEngine.scrubMetadata(rawLabel));
+        if (cleanLabel) {
+          metrics.push({
+            label: "Current Focus",
+            value: cleanLabel,
+            badgeColor: "#2563eb",
+          });
+        }
       }
     }
 

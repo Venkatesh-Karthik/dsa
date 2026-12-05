@@ -80,8 +80,9 @@ export class SemanticRepairEngine {
   } {
     let repairedCount = 0;
 
-    // 1. Repair Entities
+    // 1. Repair & Deduplicate Entities
     const validEntityIds = new Set<string>();
+    const dedupedEntitiesMap = new Map<string, Entity>();
     for (const ent of world.entities) {
       if (!ent.id) {
         ent.id = `ent-${Math.random().toString(36).slice(2, 7)}`;
@@ -91,19 +92,42 @@ export class SemanticRepairEngine {
         ent.label = ent.id;
         repairedCount++;
       }
+      if (dedupedEntitiesMap.has(ent.id)) {
+        const prev = dedupedEntitiesMap.get(ent.id)!;
+        dedupedEntitiesMap.set(ent.id, {
+          ...prev,
+          ...ent,
+          properties: {
+            ...(prev.properties || {}),
+            ...(ent.properties || {}),
+          },
+        });
+        repairedCount++;
+      } else {
+        dedupedEntitiesMap.set(ent.id, ent);
+      }
       validEntityIds.add(ent.id);
     }
+    world.entities = Array.from(dedupedEntitiesMap.values());
 
-    // 2. Repair Relationships (drop or fix dangling links)
-    const validRelationships: Relationship[] = [];
+    // 2. Repair & Deduplicate Relationships (drop dangling or duplicate-ID links)
+    const validRelationshipsMap = new Map<string, Relationship>();
     for (const rel of world.relationships) {
-      if (validEntityIds.has(rel.source) && validEntityIds.has(rel.target)) {
-        validRelationships.push(rel);
+      if (
+        rel.source &&
+        rel.target &&
+        validEntityIds.has(rel.source) &&
+        validEntityIds.has(rel.target)
+      ) {
+        if (validRelationshipsMap.has(rel.id)) {
+          repairedCount++;
+        }
+        validRelationshipsMap.set(rel.id, rel);
       } else {
         repairedCount++; // dropped dangling relationship
       }
     }
-    world.relationships = validRelationships;
+    world.relationships = Array.from(validRelationshipsMap.values());
 
     // 3. Repair States: ensure entity and relationship maps match valid entities
     for (const st of world.states) {
@@ -147,22 +171,37 @@ export class SemanticRepairEngine {
       return true;
     }
 
-    // Check entity changes (values, highlights, states)
+    // Check entity changes (values, labels, roles, tree pointers, matrix rows, highlights, states)
     for (const [id, entA] of stateA.entities.entries()) {
       const entB = stateB.entities.get(id);
       if (!entB) {
         return true;
       }
-      if (entA.value !== entB.value) {
+      if (
+        entA.value !== entB.value ||
+        entA.label !== entB.label ||
+        entA.state !== entB.state ||
+        entA.semanticRole !== entB.semanticRole ||
+        entA.properties?.highlight !== entB.properties?.highlight ||
+        entA.properties?.color !== entB.properties?.color ||
+        entA.properties?.left !== entB.properties?.left ||
+        entA.properties?.right !== entB.properties?.right ||
+        entA.properties?.balanceFactor !== entB.properties?.balanceFactor ||
+        entA.properties?.badge !== entB.properties?.badge ||
+        entA.properties?.highlightRowIndex !== entB.properties?.highlightRowIndex
+      ) {
         return true;
       }
-      if (entA.state !== entB.state) {
+      if (
+        (entA.properties?.rows !== undefined || entB.properties?.rows !== undefined) &&
+        JSON.stringify(entA.properties?.rows) !== JSON.stringify(entB.properties?.rows)
+      ) {
         return true;
       }
-      if (entA.properties.highlight !== entB.properties.highlight) {
-        return true;
-      }
-      if (entA.properties.color !== entB.properties.color) {
+      if (
+        (entA.properties?.columns !== undefined || entB.properties?.columns !== undefined) &&
+        JSON.stringify(entA.properties?.columns) !== JSON.stringify(entB.properties?.columns)
+      ) {
         return true;
       }
     }
@@ -454,6 +493,15 @@ export class CorrectnessEngine {
                 .filter((id: any) => id !== undefined),
             );
             const containerId = (op as any).id;
+            const slotIds = new Set(
+              containerElements.map((el: any, idx: number) =>
+                el?.id
+                  ? String(el.id)
+                  : containerId
+                  ? `${containerId}-${idx}`
+                  : String(idx),
+              ),
+            );
             for (const [fromEntId, fromEnt] of fromState.entities.entries()) {
               const matchesContainer =
                 fromEnt.properties?.containerId === containerId ||
@@ -467,7 +515,16 @@ export class CorrectnessEngine {
                     fromEntId.startsWith("node-"))) ||
                 (opType === "create_array" && fromEnt.type === "ArrayCell");
               if (matchesContainer) {
-                if (
+                const isIndexedContainer =
+                  opType === "create_stack" ||
+                  opType === "create_queue" ||
+                  opType === "create_array";
+                if (isIndexedContainer) {
+                  // For indexed container snapshots, any old slot outside 0..elements.length-1 is replaced
+                  if (!slotIds.has(fromEntId)) {
+                    explicitlyDeletedIds.add(fromEntId);
+                  }
+                } else if (
                   !containerIds.has(fromEntId) &&
                   (fromEnt.value === undefined || !containerVals.has(fromEnt.value))
                 ) {

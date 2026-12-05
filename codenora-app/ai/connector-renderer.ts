@@ -20,7 +20,8 @@ import {
   mapSemanticStateToEdgeTokens,
 } from "./visual-primitives/design-tokens";
 import { createEdgeWeight } from "./visual-primitives/edge-weight";
-import { computeOptimalRoute } from "./visual-reasoning/connector-router";
+import { computeOptimalRoute, computeCurveRoutePoints, type ConnectorVariant } from "./visual-reasoning/connector-router";
+import { ROUNDNESS } from "@excalidraw/common";
 import { planRelationshipLabel } from "./visual-reasoning/relationship-label-planner";
 
 /**
@@ -91,39 +92,38 @@ export function computePerimeterPoint(
     | number
     | "rectangle"
     | "ellipse"
+    | "diamond"
     | boolean,
-  shapeOrAngle?: "rectangle" | "ellipse" | boolean | number,
+  shapeOrAngle?: "rectangle" | "ellipse" | "diamond" | boolean | number,
 ): { x: number; y: number } {
   let targetCenter: { x: number; y: number } | undefined;
   let angle: number | undefined;
-  let shape: "rectangle" | "ellipse" = "rectangle";
+  let shape: "rectangle" | "ellipse" | "diamond" = "rectangle";
+
+  const parseShape = (val: unknown): "rectangle" | "ellipse" | "diamond" =>
+    val === "ellipse" || val === true
+      ? "ellipse"
+      : val === "diamond"
+      ? "diamond"
+      : "rectangle";
 
   if (
     typeof targetOrShapeOrAngle === "string" ||
     typeof targetOrShapeOrAngle === "boolean"
   ) {
-    shape =
-      targetOrShapeOrAngle === "ellipse" || targetOrShapeOrAngle === true
-        ? "ellipse"
-        : "rectangle";
+    shape = parseShape(targetOrShapeOrAngle);
     if (typeof shapeOrAngle === "number") {
       angle = shapeOrAngle;
     }
   } else if (typeof targetOrShapeOrAngle === "number") {
     angle = targetOrShapeOrAngle;
     if (typeof shapeOrAngle === "string" || typeof shapeOrAngle === "boolean") {
-      shape =
-        shapeOrAngle === "ellipse" || shapeOrAngle === true
-          ? "ellipse"
-          : "rectangle";
+      shape = parseShape(shapeOrAngle);
     }
   } else {
     targetCenter = targetOrShapeOrAngle;
     if (typeof shapeOrAngle === "string" || typeof shapeOrAngle === "boolean") {
-      shape =
-        shapeOrAngle === "ellipse" || shapeOrAngle === true
-          ? "ellipse"
-          : "rectangle";
+      shape = parseShape(shapeOrAngle);
     }
   }
 
@@ -155,6 +155,15 @@ export function computePerimeterPoint(
     return {
       x: cx + rx * Math.cos(theta),
       y: cy + ry * Math.sin(theta),
+    };
+  }
+
+  if (shape === "diamond") {
+    const denom = Math.abs(dx) / rx + Math.abs(dy) / ry;
+    const t = denom > 0.0001 ? 1 / denom : 0;
+    return {
+      x: cx + t * dx,
+      y: cy + t * dy,
     };
   }
 
@@ -551,6 +560,7 @@ export function layerElementsWithConnectors(
 
     if (
       role === "container" ||
+      role === "swimlane" ||
       role === "explanation-card" ||
       (el.type === "rectangle" && el.strokeWidth === 0 && el.opacity === 0)
     ) {
@@ -583,4 +593,174 @@ export function layerElementsWithConnectors(
     ...annotations,
     ...highlights,
   ];
+}
+
+export interface ConnectorPrimitiveProps {
+  id: string;
+  x: number;
+  y: number;
+  endX?: number;
+  endY?: number;
+  variant?: ConnectorVariant;
+  label?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  strokeStyle?: StrokeStyle;
+  startArrowhead?: Arrowhead | null;
+  endArrowhead?: Arrowhead | null;
+}
+
+/**
+ * Creates a standalone or library-inserted Connector primitive supporting all 10 variants:
+ * straight, elbow, orthogonal, curved, bezier, arc, bidirectional, dashed, dotted, branching.
+ */
+export function createConnectorPrimitive(props: ConnectorPrimitiveProps): {
+  primaryElement: ExcalidrawElement;
+  allElements: ExcalidrawElement[];
+  bounds: BoundingBox;
+} {
+  const {
+    id,
+    x,
+    y,
+    variant = "straight",
+    label,
+    strokeColor = "#334155",
+    strokeWidth = 2,
+  } = props;
+  const dx = Math.round((props.endX ?? x + 180) - x);
+  const dy = Math.round((props.endY ?? y) - y);
+
+  const strokeStyle: StrokeStyle =
+    props.strokeStyle ??
+    (variant === "dashed"
+      ? "dashed"
+      : variant === "dotted"
+      ? "dotted"
+      : "solid");
+
+  const startArrowhead: Arrowhead | null =
+    props.startArrowhead !== undefined
+      ? props.startArrowhead
+      : variant === "bidirectional"
+      ? "arrow"
+      : null;
+
+  const endArrowhead: Arrowhead | null =
+    props.endArrowhead !== undefined ? props.endArrowhead : "arrow";
+
+  const isElbow = variant === "elbow" || variant === "orthogonal";
+  const isCurved =
+    variant === "curved" || variant === "bezier" || variant === "arc";
+
+  let points: LocalPoint[];
+  if (isElbow) {
+    const midX = Math.round(dx / 2);
+    const effDy = dy === 0 ? 48 : dy;
+    points = [
+      pointFrom(0, 0),
+      pointFrom(midX, 0),
+      pointFrom(midX, effDy),
+      pointFrom(dx, effDy),
+    ];
+  } else if (isCurved) {
+    points = computeCurveRoutePoints(
+      dx,
+      dy === 0 ? -12 : dy,
+      variant as "curved" | "bezier" | "arc",
+    );
+  } else {
+    points = [pointFrom(0, 0), pointFrom(dx, dy)];
+  }
+
+  const groupId = `${id}-connector-group`;
+  const arrow = newArrowElement({
+    type: "arrow",
+    x,
+    y,
+    points,
+    strokeColor,
+    strokeWidth,
+    strokeStyle,
+    roughness: 0,
+    roundness: isCurved
+      ? { type: ROUNDNESS.PROPORTIONAL_RADIUS }
+      : isElbow
+      ? null
+      : { type: ROUNDNESS.ADAPTIVE_RADIUS },
+    elbowed: isElbow,
+    startArrowhead,
+    endArrowhead,
+    groupIds: label || variant === "branching" ? [groupId] : [],
+    customData: {
+      dslId: id,
+      semanticId: id,
+      subId: "primary",
+      role: "connector",
+      connectorVariant: variant,
+      isAiTeaching: true,
+    },
+  });
+  (arrow as any).id = id;
+
+  const allElements: ExcalidrawElement[] = [arrow];
+
+  if (variant === "branching") {
+    const branch = newArrowElement({
+      type: "arrow",
+      x: x + Math.round(dx * 0.45),
+      y,
+      points: [pointFrom(0, 0), pointFrom(Math.round(dx * 0.55), 56)],
+      strokeColor,
+      strokeWidth,
+      strokeStyle,
+      roughness: 0,
+      startArrowhead: null,
+      endArrowhead: "arrow",
+      groupIds: [groupId],
+      customData: {
+        dslId: `${id}__branch`,
+        semanticId: id,
+        subId: "branch",
+        role: "connector",
+        isAiTeaching: true,
+      },
+    });
+    (branch as any).id = `${id}__branch`;
+    allElements.push(branch);
+  }
+
+  if (label && label.trim().length > 0) {
+    const labelEl = newTextElement({
+      text: label,
+      x: Math.round(x + dx / 2 - 24),
+      y: Math.round(y + dy / 2 - 22),
+      fontSize: 12,
+      fontFamily: 1,
+      textAlign: "center",
+      verticalAlign: "middle",
+      strokeColor,
+      groupIds: [groupId],
+      customData: {
+        dslId: `${id}__label`,
+        semanticId: id,
+        subId: "label",
+        role: "connector-label",
+        isAiTeaching: true,
+      },
+    });
+    (labelEl as any).id = `${id}__label`;
+    allElements.push(labelEl);
+  }
+
+  return {
+    primaryElement: arrow,
+    allElements,
+    bounds: {
+      x: Math.min(x, x + dx),
+      y: Math.min(y, y + dy),
+      width: Math.max(40, Math.abs(dx)),
+      height: Math.max(24, Math.abs(dy)),
+    },
+  };
 }

@@ -178,11 +178,29 @@ export function normalizeUserIntent(rawPrompt: string): NormalizedUserIntent {
     concept = "array";
     variant = "array";
   }
-  // Non-DSA systems / general
-  else if (/\b(tcp|handshake|syn|ack|network|protocol)\b/i.test(lower)) {
+  // AI / Machine Learning (check BEFORE networking so "neural network" never routes to tcp_handshake)
+  else if (
+    /\b(neural\s*network|deep\s*learning|perceptr|backpropagat|convolutional|transformer|machine\s*learning|feedforward)\b/i.test(
+      lower,
+    )
+  ) {
+    domain = "general";
+    concept = "neural_network";
+    variant = "layered_dag";
+  }
+  // Non-DSA systems / networking protocols (never bare "network")
+  else if (
+    /\b(tcp|handshake|three[\s-]way|syn[\s/-]*ack|http\s*request|dns\s*resolution|protocol)\b/i.test(
+      lower,
+    )
+  ) {
     domain = "systems";
     concept = "tcp_handshake";
     variant = "protocol";
+  } else if (/\b(banker['’]?s?\s*algorithm|deadlock\s*avoidance|safe\s*sequence)\b/i.test(lower)) {
+    domain = "systems";
+    concept = "bankers_algorithm";
+    variant = "os_table";
   } else if (/\b(acid|database|transaction|rollback)\b/i.test(lower)) {
     domain = "systems";
     concept = "acid_transaction";

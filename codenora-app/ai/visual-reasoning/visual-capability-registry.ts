@@ -849,8 +849,11 @@ export class VisualCapabilityRegistry {
     if (/\b(decision|branch|condition|predicate|if)\b/i.test(query)) {
       return VisualCapabilityRegistry.get("DecisionNode")!;
     }
+    const isConciseSingleLine =
+      !label || (!label.includes("\n") && label.trim().length <= 18);
     if (
-      /\b(graph-node|graphnode|graph_node|vertex|intersection|hub)\b/i.test(query) ||
+      /\b(graph-node|graphnode|graph_node|vertex)\b/i.test(query) ||
+      (isConciseSingleLine && /\b(intersection|hub)\b/i.test(query)) ||
       (/\bnode\b/i.test(query) && !/\b(tree|list|state|decision|process)\b/i.test(query))
     ) {
       return VisualCapabilityRegistry.get("GraphNode")!;

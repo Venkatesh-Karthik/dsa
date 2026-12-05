@@ -110,8 +110,14 @@ export class VisualInformationSelector {
         destination = density > 0.6 ? "inspector-detail" : "canvas-tertiary";
       }
 
-      // Max display length adapts to scene density
-      const maxLen = density > 0.5 ? 24 : 36;
+      // Legends must never be truncated mid-clause; other nodes adapt to scene density
+      const isLegendEntity =
+        role === "legend" || ent.id.toLowerCase().includes("legend");
+      const maxLen = isLegendEntity
+        ? Math.max(sanitized.length, 160)
+        : density > 0.5
+        ? 24
+        : 36;
       const compressed = compressSemanticPayload(sanitized, maxLen);
 
       const inspectorDetails: Record<string, unknown> = {

@@ -48,6 +48,8 @@ import {
 
 import type { SemanticEntityId } from "./scene-graph";
 import type { SceneState } from "./scene-state";
+import { preserveManualModifications } from "./canvas-manipulation/canvas-manipulation-engine";
+import { VisualElementRegistry } from "./visual-elements/element-registry";
 
 export interface ReconcileResult {
   elements: ExcalidrawElement[];
@@ -181,6 +183,93 @@ export function reconcileSceneState(
     resultElements.push(...renderedEls);
   }
 
+  // 1.5 Reconcile Stack Container Headers (e.g., "Peg A (Source)", "Call Stack")
+  const activeAnnotationIds = new Set<string>();
+  const stackHeaderMap = new Map<
+    string,
+    { label: string; minX: number; maxX: number; minY: number }
+  >();
+  let globalStackMinY = Infinity;
+  for (const [entityId, entity] of targetState.graph.entities.entries()) {
+    if (
+      entity.primitiveType === "StackFrame" &&
+      typeof entity.properties?.stackLabel === "string" &&
+      entity.properties.stackLabel.trim()
+    ) {
+      const containerId =
+        (entity.properties?.containerId as string | undefined) || "stack";
+      const primaryEl = primaryElementMap.get(entityId);
+      if (!primaryEl) continue;
+      globalStackMinY = Math.min(globalStackMinY, primaryEl.y);
+      const prev = stackHeaderMap.get(containerId);
+      if (prev) {
+        prev.minX = Math.min(prev.minX, primaryEl.x);
+        prev.maxX = Math.max(prev.maxX, primaryEl.x + primaryEl.width);
+        prev.minY = Math.min(prev.minY, primaryEl.y);
+      } else {
+        stackHeaderMap.set(containerId, {
+          label: sanitizeDisplayLabel(
+            entity.properties.stackLabel.trim(),
+            entity.properties.stackLabel.trim(),
+            containerId,
+          ),
+          minX: primaryEl.x,
+          maxX: primaryEl.x + primaryEl.width,
+          minY: primaryEl.y,
+        });
+      }
+    }
+  }
+
+  if (stackHeaderMap.size > 0 && Number.isFinite(globalStackMinY)) {
+    const headerY = globalStackMinY - 28;
+    for (const [containerId, info] of stackHeaderMap.entries()) {
+      const headerId = `stack-header-${containerId}`;
+      activeAnnotationIds.add(headerId);
+      const centerX = (info.minX + info.maxX) / 2;
+      const existingHeader = existingAnnotations.get(headerId);
+      if (existingHeader) {
+        resultElements.push(
+          newElementWith(existingHeader as any, {
+            text: info.label,
+            x: centerX - (existingHeader.width || 120) / 2,
+            y: headerY,
+            isDeleted: false,
+            customData: {
+              ...(existingHeader.customData ?? {}),
+              dslId: headerId,
+              semanticId: headerId,
+              lessonId,
+              isAiTeaching: true,
+              isAnnotation: true,
+            },
+          }),
+        );
+      } else {
+        resultElements.push(
+          newTextElement({
+            text: info.label,
+            x: centerX,
+            y: headerY,
+            fontSize: 13,
+            fontFamily: TOKENS.TYPOGRAPHY.Annotation.fontFamily,
+            textAlign: "center",
+            verticalAlign: "top",
+            strokeColor: "#334155",
+            roughness: 0,
+            customData: {
+              dslId: headerId,
+              semanticId: headerId,
+              lessonId,
+              isAiTeaching: true,
+              isAnnotation: true,
+            },
+          }),
+        );
+      }
+    }
+  }
+
   // 2. Mark removed entities as deleted
   for (const [semanticId, els] of existingBySemanticId.entries()) {
     if (!activeSemanticIds.has(semanticId)) {
@@ -260,18 +349,63 @@ export function reconcileSceneState(
   };
 
   const placedLabelBoxes: BoundingBox[] = [];
+  // Seed placedLabelBoxes with existing rendered Pointer/Annotation boxes so edge labels never collide with pointers
+  for (const [entId, ent] of targetState.graph.entities.entries()) {
+    if (
+      ent.primitiveType === "Pointer" ||
+      ent.primitiveType === "Annotation" ||
+      ent.semanticRole === "pointer"
+    ) {
+      const els = entityElementMap.get(entId);
+      if (els) {
+        for (const el of els) {
+          placedLabelBoxes.push({
+            x: el.x,
+            y: el.y,
+            width: Math.max(24, el.width),
+            height: Math.max(20, el.height),
+          });
+        }
+      }
+    }
+  }
+  const routedEdgePaths: Array<{
+    points: Array<{ x: number; y: number }>;
+  }> = [];
 
-  // Pre-compute parallel lane assignments for all relationships ONCE before the loop.
-  // This guarantees stable, consistent lane indices regardless of Map iteration order.
+  // Pre-compute parallel lane assignments & fan-out/fan-in port offsets ONCE before the loop.
+  // This guarantees stable, consistent lanes and separated perimeter attachment ports.
   const endpointPairCounts = new Map<string, number>();
   const relationshipLanes = new Map<
     string,
     { laneIndex: number; totalLanes: number }
   >();
+  const sourcePortOffsets = new Map<string, number>();
+  const targetPortOffsets = new Map<string, number>();
+  let labeledRelationshipCount = 0;
+
+  const arrowBindingsByTarget = new Map<string, Array<{ id: string; type: "arrow" }>>();
   if (targetState.graph.relationships) {
+    const outgoingBySource = new Map<string, Array<{ relId: string; otherPos: { x: number; y: number } }>>();
+    const incomingByTarget = new Map<string, Array<{ relId: string; otherPos: { x: number; y: number } }>>();
+
     for (const [rId, r] of targetState.graph.relationships.entries()) {
       const key = [r.sourceEntityId, r.targetEntityId].sort().join("<->");
       endpointPairCounts.set(key, (endpointPairCounts.get(key) ?? 0) + 1);
+      if (r.label && r.label.trim()) {
+        labeledRelationshipCount++;
+      }
+      const sEl = resolvePrimaryElement(r.sourceEntityId);
+      const tEl = resolvePrimaryElement(r.targetEntityId);
+      if (sEl && tEl && sEl.id !== tEl.id) {
+        const outList = outgoingBySource.get(sEl.id) ?? [];
+        outList.push({ relId: rId, otherPos: { x: tEl.x + tEl.width / 2, y: tEl.y + tEl.height / 2 } });
+        outgoingBySource.set(sEl.id, outList);
+
+        const inList = incomingByTarget.get(tEl.id) ?? [];
+        inList.push({ relId: rId, otherPos: { x: sEl.x + sEl.width / 2, y: sEl.y + sEl.height / 2 } });
+        incomingByTarget.set(tEl.id, inList);
+      }
     }
     const currentLaneCounter = new Map<string, number>();
     for (const [rId, r] of targetState.graph.relationships.entries()) {
@@ -283,10 +417,44 @@ export function reconcileSceneState(
         totalLanes: endpointPairCounts.get(key) ?? 1,
       });
     }
+
+    for (const items of outgoingBySource.values()) {
+      if (items.length <= 1) continue;
+      items.sort((a, b) => a.otherPos.y - b.otherPos.y || a.otherPos.x - b.otherPos.x);
+      items.forEach((item, idx) => {
+        sourcePortOffsets.set(item.relId, (idx - (items.length - 1) / 2) * 12);
+      });
+    }
+    for (const items of incomingByTarget.values()) {
+      if (items.length <= 1) continue;
+      items.sort((a, b) => a.otherPos.y - b.otherPos.y || a.otherPos.x - b.otherPos.x);
+      items.forEach((item, idx) => {
+        targetPortOffsets.set(item.relId, (idx - (items.length - 1) / 2) * 12);
+      });
+    }
   }
 
   if (targetState.graph.relationships) {
-    for (const [relId, rel] of targetState.graph.relationships.entries()) {
+    // Route shortest-span adjacent connections before long skip/feedback edges
+    // so inner corridors and label midpoints are claimed cleanly first.
+    const sortedRelEntries = Array.from(
+      targetState.graph.relationships.entries(),
+    ).sort(([idA, relA], [idB, relB]) => {
+      const spanOf = (r: typeof relA): number => {
+        const s = resolvePrimaryElement(r.sourceEntityId);
+        const t = resolvePrimaryElement(r.targetEntityId);
+        if (!s || !t) return Number.MAX_SAFE_INTEGER;
+        const sCx = s.x + s.width / 2;
+        const sCy = s.y + s.height / 2;
+        const tCx = t.x + t.width / 2;
+        const tCy = t.y + t.height / 2;
+        return Math.abs(tCx - sCx) + Math.abs(tCy - sCy);
+      };
+      const diff = spanOf(relA) - spanOf(relB);
+      return diff !== 0 ? diff : idA.localeCompare(idB);
+    });
+
+    for (const [relId, rel] of sortedRelEntries) {
       const sourceEl = resolvePrimaryElement(rel.sourceEntityId);
       const targetEl = resolvePrimaryElement(rel.targetEntityId);
 
@@ -366,8 +534,18 @@ export function reconcileSceneState(
         return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
       };
 
-      const sourceBounds = getEntityFullBounds(rel.sourceEntityId, sourceEl);
-      const targetBounds = getEntityFullBounds(rel.targetEntityId, targetEl);
+      const sourceBounds: BoundingBox = {
+        x: sourceEl.x,
+        y: sourceEl.y,
+        width: Math.max(1, sourceEl.width),
+        height: Math.max(1, sourceEl.height),
+      };
+      const targetBounds: BoundingBox = {
+        x: targetEl.x,
+        y: targetEl.y,
+        width: Math.max(1, targetEl.width),
+        height: Math.max(1, targetEl.height),
+      };
 
       // Obstacle avoidance check: include full entity footprints (both containers and text elements)
       const obstacleBoxes: BoundingBox[] = [];
@@ -398,14 +576,33 @@ export function reconcileSceneState(
           targetShape,
           laneIndex: laneInfo.laneIndex,
           totalLanes: laneInfo.totalLanes,
+          sourcePortOffset: sourcePortOffsets.get(relId) ?? 0,
+          targetPortOffset: targetPortOffsets.get(relId) ?? 0,
           preferredRouting: rel.properties?.elbowed ? "elbowed" : "auto",
+          existingRoutes: routedEdgePaths,
+          labelObstacles: placedLabelBoxes,
         },
       );
+      routedEdgePaths.push({
+        points: route.points.map(([px, py]) => ({
+          x: route.startX + px,
+          y: route.startY + py,
+        })),
+      });
 
       const arrowStartX = route.startX;
       const arrowStartY = route.startY;
       const points = route.points;
       const isElbowed = route.isElbowed;
+      const clamp01 = (v: number) => Math.max(0.02, Math.min(0.98, v));
+      const startFixedPoint: [number, number] = [
+        clamp01((route.startX - sourceBounds.x) / sourceBounds.width),
+        clamp01((route.startY - sourceBounds.y) / sourceBounds.height),
+      ];
+      const endFixedPoint: [number, number] = [
+        clamp01((route.endX - targetBounds.x) / targetBounds.width),
+        clamp01((route.endY - targetBounds.y) / targetBounds.height),
+      ];
 
       const edgeStyle = mapSemanticStateToEdgeTokens(
         rel.properties?.highlight as string | undefined,
@@ -431,12 +628,12 @@ export function reconcileSceneState(
             endArrowhead: isDirected ? "arrow" : null,
             startBinding: {
               elementId: sourceEl.id,
-              fixedPoint: [0.5, 0.5],
+              fixedPoint: startFixedPoint,
               mode: "orbit",
             },
             endBinding: {
               elementId: targetEl.id,
-              fixedPoint: [0.5, 0.5],
+              fixedPoint: endFixedPoint,
               mode: "orbit",
             },
             customData: {
@@ -451,8 +648,16 @@ export function reconcileSceneState(
           },
         );
         resultElements.push(updatedArrow);
+        arrowBindingsByTarget.set(sourceEl.id, [
+          ...(arrowBindingsByTarget.get(sourceEl.id) ?? []),
+          { id: updatedArrow.id, type: "arrow" },
+        ]);
+        arrowBindingsByTarget.set(targetEl.id, [
+          ...(arrowBindingsByTarget.get(targetEl.id) ?? []),
+          { id: updatedArrow.id, type: "arrow" },
+        ]);
       } else {
-        // Create new connector arrow with native Excalidraw bindings
+        // Create new connector arrow with native Excalidraw perimeter bindings
         const baseArrow = newArrowElement({
           type: "arrow",
           x: arrowStartX,
@@ -475,20 +680,60 @@ export function reconcileSceneState(
         const newArrow = newElementWith(baseArrow, {
           startBinding: {
             elementId: sourceEl.id,
-            fixedPoint: [0.5, 0.5],
+            fixedPoint: startFixedPoint,
             mode: "orbit",
           },
           endBinding: {
             elementId: targetEl.id,
-            fixedPoint: [0.5, 0.5],
+            fixedPoint: endFixedPoint,
             mode: "orbit",
           },
         });
         resultElements.push(newArrow);
+        arrowBindingsByTarget.set(sourceEl.id, [
+          ...(arrowBindingsByTarget.get(sourceEl.id) ?? []),
+          { id: newArrow.id, type: "arrow" },
+        ]);
+        arrowBindingsByTarget.set(targetEl.id, [
+          ...(arrowBindingsByTarget.get(targetEl.id) ?? []),
+          { id: newArrow.id, type: "arrow" },
+        ]);
       }
 
+      // Intelligent Information Visibility: on dense labeled graphs (>10 labeled edges),
+      // display active/highlighted or actively focused edge labels and suppress redundant
+      // passive mesh pills (note: "primary" is assigned statically to all baseline PRIMARY
+      // nodes by VisualElementPlanner, so only active transition highlights reveal pills).
+      const srcEnt = targetState.graph.entities.get(rel.sourceEntityId);
+      const tgtEnt = targetState.graph.entities.get(rel.targetEntityId);
+      const isActiveTransitionHighlight = (h: unknown): boolean => {
+        if (typeof h !== "string") return false;
+        const low = h.toLowerCase();
+        return (
+          low === "target" ||
+          low === "mid" ||
+          low === "found" ||
+          low === "active" ||
+          low === "failure" ||
+          low === "recovery" ||
+          low === "warning" ||
+          low === "accent"
+        );
+      };
+      const isRelHighlighted = isActiveTransitionHighlight(
+        rel.properties?.highlight,
+      );
+      const isEndpointActivelyFocused =
+        isActiveTransitionHighlight(srcEnt?.properties?.highlight) ||
+        isActiveTransitionHighlight(tgtEnt?.properties?.highlight);
+      const showEdgeLabel =
+        Boolean(rel.label) &&
+        (labeledRelationshipCount <= 10 ||
+          isRelHighlighted ||
+          isEndpointActivelyFocused);
+
       // Edge label rendering — intelligent collision-free capsule style
-      if (rel.label) {
+      if (showEdgeLabel && rel.label) {
         const labelResult = planRelationshipLabel({
           id: relId,
           rawLabel: rel.label,
@@ -516,10 +761,24 @@ export function reconcileSceneState(
             if (existing) {
               resultElements.push(
                 newElementWith(existing as any, {
-                  ...labelEl,
                   x: labelEl.x,
                   y: labelEl.y,
+                  width: labelEl.width,
+                  height: labelEl.height,
+                  strokeColor: labelEl.strokeColor,
+                  backgroundColor: labelEl.backgroundColor,
+                  ...(labelEl.type === "text"
+                    ? { text: (labelEl as ExcalidrawTextElement).text }
+                    : {}),
                   isDeleted: false,
+                  customData: {
+                    ...(existing.customData ?? {}),
+                    ...(labelEl.customData ?? {}),
+                    dslId,
+                    lessonId,
+                    isAiTeaching: true,
+                    isEdgeLabel: true,
+                  },
                 }),
               );
             } else {
@@ -538,8 +797,39 @@ export function reconcileSceneState(
     }
   }
 
+  // Synchronize boundElements on endpoint shapes so manual moves & Excalidraw drag preserve bindings
+  if (arrowBindingsByTarget.size > 0) {
+    const activeArrowIdSet = new Set<string>();
+    for (const list of arrowBindingsByTarget.values()) {
+      for (const b of list) activeArrowIdSet.add(b.id);
+    }
+    for (let i = 0; i < resultElements.length; i++) {
+      const el = resultElements[i];
+      if (el.isDeleted || el.type === "arrow" || el.type === "text") continue;
+      const desired = arrowBindingsByTarget.get(el.id);
+      const existingNonArrow = (el.boundElements || []).filter(
+        (b) => b.type !== "arrow",
+      );
+      if (desired && desired.length > 0) {
+        const merged = [...existingNonArrow, ...desired];
+        const prevKey = JSON.stringify(el.boundElements || []);
+        const nextKey = JSON.stringify(merged);
+        if (prevKey !== nextKey) {
+          resultElements[i] = newElementWith(el as any, { boundElements: merged });
+        }
+      } else if (
+        (el.boundElements || []).some(
+          (b) => b.type === "arrow" && !activeArrowIdSet.has(b.id),
+        )
+      ) {
+        resultElements[i] = newElementWith(el as any, {
+          boundElements: existingNonArrow.length > 0 ? existingNonArrow : null,
+        });
+      }
+    }
+  }
+
   // 3.5 Reconcile Annotations (Decision badges, constraint callouts, invariant markers)
-  const activeAnnotationIds = new Set<string>();
   if (targetState.graph.annotations && targetState.graph.annotations.size > 0) {
     let annIdx = 0;
     for (const [annId, ann] of targetState.graph.annotations.entries()) {
@@ -556,7 +846,7 @@ export function reconcileSceneState(
             width: targetEl.width,
             height: targetEl.height,
           };
-          const obstacleBoxes: BoundingBox[] = [];
+          const obstacleBoxes: BoundingBox[] = [...placedLabelBoxes];
           for (const [k, el] of primaryElementMap.entries()) {
             if (el.id !== targetEl.id) {
               obstacleBoxes.push({
@@ -567,15 +857,23 @@ export function reconcileSceneState(
               });
             }
           }
+          const annW = Math.max(140, (ann.text || "").length * 7.5 + 24);
+          const annH = (ann.text || "").split("\n").length > 1 ? 52 : 32;
           const calloutPos = computeOptimalCalloutPosition({
             anchorBounds,
-            calloutWidth: Math.max(140, (ann.text || "").length * 7.5 + 24),
-            calloutHeight: (ann.text || "").split("\n").length > 1 ? 52 : 32,
+            calloutWidth: annW,
+            calloutHeight: annH,
             obstacles: obstacleBoxes,
             preferredPlacement: (ann.placement as any) || "above",
           });
           posX = calloutPos.x;
           posY = calloutPos.y;
+          placedLabelBoxes.push({
+            x: posX,
+            y: posY,
+            width: annW,
+            height: annH,
+          });
         }
       }
 
@@ -677,7 +975,22 @@ export function reconcileSceneState(
   // Guarantee that every rendered element corresponding to a semantic entity with an explicit value
   // displays the exact authoritative semantic value (never 0, empty, or an ID).
   for (const [entityId, entity] of targetState.graph.entities.entries()) {
-    if (entity.value !== undefined && entity.value !== null) {
+    const isCompoundRegistered =
+      VisualElementRegistry.has(entity.primitiveType) ||
+      (typeof entity.properties?.elementType === "string" &&
+        VisualElementRegistry.has(entity.properties.elementType)) ||
+      entity.primitiveType === "Table" ||
+      entity.primitiveType === "TablePrimitive" ||
+      entity.primitiveType === "Swimlane" ||
+      entity.primitiveType === "Timeline";
+    if (isCompoundRegistered) {
+      const renderedList = entityElementMap.get(entityId);
+      const textCount = renderedList
+        ? renderedList.filter((e) => e.type === "text").length
+        : 0;
+      if (textCount !== 1) continue;
+    }
+    if ((entity.value !== undefined && entity.value !== null) || Boolean(entity.label)) {
       const renderedList = entityElementMap.get(entityId);
       if (renderedList) {
         const textEls = renderedList.filter(
@@ -702,7 +1015,10 @@ export function reconcileSceneState(
             entityId,
           );
           if (valTextEl.text !== expectedValStr && expectedValStr !== "") {
-            const updated = newElementWith(valTextEl, { text: expectedValStr });
+            const updated = newElementWith(valTextEl, {
+              text: expectedValStr,
+              originalText: expectedValStr,
+            });
             const idxInRendered = renderedList.findIndex(
               (e) => e.id === valTextEl.id,
             );
@@ -763,8 +1079,13 @@ export function reconcileSceneState(
       : el;
   });
 
+  const preservedElements = preserveManualModifications(
+    currentElements,
+    sanitizedElements,
+  );
+
   return {
-    elements: sanitizedElements,
+    elements: preservedElements,
     entityElementMap,
     primaryElementMap,
   };

@@ -21,6 +21,10 @@ import {
   repairOrReorderActions,
 } from "./dsl-validator";
 import {
+  attemptDeterministicDslRepair,
+  classifyValidationFailure,
+} from "./dsl-recovery";
+import {
   ProviderError,
   ProviderTimeoutError,
   ProviderAuthenticationError,
@@ -40,6 +44,7 @@ import {
   GLM_SYSTEM_PROMPT,
   NEMOTRON_COMPACT_SYSTEM_PROMPT,
   formatTeachingUserPrompt,
+  formatCorrectionPrompt,
 } from "./prompts";
 import { enrichCodingResponse } from "./coding-solver";
 
@@ -78,12 +83,35 @@ export const NVIDIA_DEFAULT_WIRE_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 export const NVIDIA_FALLBACK_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 export const GLM_CONTEXT_WINDOW = 1048576;
 export const NVIDIA_CONTEXT_WINDOW = 1048576;
-export const NVIDIA_DEFAULT_MAX_TOKENS = 4096;
+export const NVIDIA_DEFAULT_MAX_TOKENS = 64000;
 export const NVIDIA_DEFAULT_REASONING_EFFORT = "high";
 export const NVIDIA_DEFAULT_TEMPERATURE = 0;
-export const NVIDIA_REQUEST_TIMEOUT_MS = 300000;
-export const NVIDIA_STREAM_IDLE_TIMEOUT_MS = 60000;
-export const NVIDIA_REPAIR_TIMEOUT_MS = 60000;
+export const NVIDIA_REQUEST_TIMEOUT_MS = 240000;
+export const NVIDIA_STREAM_IDLE_TIMEOUT_MS = 90000;
+export const NVIDIA_REPAIR_TIMEOUT_MS = 90000;
+
+/**
+ * Verifies the model's supported output token capacity instead of blindly
+ * forcing 64,000 on models with smaller output ceilings.
+ */
+export function resolveMaxOutputTokensForModel(
+  model: string,
+  requestedMaxTokens: number,
+): number {
+  const lower = (model || "").toLowerCase();
+  const supports64k =
+    lower.includes("nemotron-3-ultra") ||
+    lower.includes("nemotron") ||
+    lower.includes("glm-5") ||
+    lower.includes("deepseek") ||
+    lower.includes("qwen") ||
+    lower.includes("llama-3.1") ||
+    lower.includes("llama-3.3") ||
+    lower.includes("llama-4");
+
+  const modelCap = supports64k ? 64000 : 16384;
+  return Math.max(1024, Math.min(requestedMaxTokens, modelCap));
+}
 
 export function normalizeWireModel(model: string): string {
   const trimmed = (model || "").trim();
@@ -171,7 +199,8 @@ export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
       (typeof process !== "undefined" && process.env?.NVIDIA_BASE_URL
         ? process.env.NVIDIA_BASE_URL
         : NVIDIA_DEFAULT_BASE_URL);
-    this.maxTokens = options?.maxTokens ?? resolveNvidiaMaxTokens();
+    const requestedMaxTokens = options?.maxTokens ?? resolveNvidiaMaxTokens();
+    this.maxTokens = resolveMaxOutputTokensForModel(this.model, requestedMaxTokens);
     this.initialTimeoutMs =
       options?.timeoutMs ??
       (typeof process !== "undefined" && process.env?.NVIDIA_REQUEST_TIMEOUT_MS
@@ -417,9 +446,24 @@ export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
       return this.finalizeResponse(validation.data, request);
     }
 
-    // 6. Schema Failure: Fail fast without second request (no hidden retries)
-    const firstErr = validation.errors[0] || "schema_validation_failed";
-    const intentErr = validation.errors.find((e) =>
+    // 5.5 Deterministic local DSL repair (zero extra HTTP calls) for recoverable alias/structural defects
+    const localRepair = attemptDeterministicDslRepair(
+      normalizedData,
+      validation.errors,
+      { expectedIntent: normalizedIntent },
+    );
+    if (localRepair.repaired && localRepair.data) {
+      console.info(
+        `[COGNORA][LESSON][RECOVERY][LOCAL] generationId=${genId} requestId=${reqId} repaired=true`,
+      );
+      return this.finalizeResponse(localRepair.data, request);
+    }
+
+    // 6. Schema Failure: Fail fast without second request when called directly (ProviderRouter handles bounded retry)
+    const effectiveErrors =
+      localRepair.errors.length > 0 ? localRepair.errors : validation.errors;
+    const firstErr = effectiveErrors[0] || "schema_validation_failed";
+    const intentErr = effectiveErrors.find((e) =>
       e.includes("failed intent integrity check"),
     );
     if (intentErr) {
@@ -446,15 +490,84 @@ export class NvidiaGLMProvider implements AIProvider, TeachingProvider {
     const relIdStr = relIdMatch ? ` relationshipId=${relIdMatch[1]}` : "";
 
     console.error(
-      `[COGNORA][LESSON][VALIDATION][ERROR] generationId=${genId} requestId=${reqId} failureStage=LESSON_SCHEMA reason=schema_validation_failed field="${firstErr}"${tfIndexStr}${entIdStr}${relIdStr} expected="valid_visual_dsl" received="invalid_dsl" errors="${validation.errors.join(
+      `[COGNORA][LESSON][VALIDATION][ERROR] generationId=${genId} requestId=${reqId} failureStage=LESSON_SCHEMA reason=schema_validation_failed field="${firstErr}"${tfIndexStr}${entIdStr}${relIdStr} expected="valid_visual_dsl" received="invalid_dsl" errors="${effectiveErrors.join(
         "; ",
       )}"`,
     );
     throw new ProviderSchemaError(
-      `${this.name} generated invalid Visual DSL: ${validation.errors.join(
+      `${this.name} generated invalid Visual DSL: ${effectiveErrors.join(
         "; ",
       )}`,
+      effectiveErrors,
+      this.name,
+    );
+  }
+
+  /**
+   * Bounded single-turn correction recovery invoked by ProviderRouter when initial output
+   * had recoverable JSON or Visual DSL schema errors.
+   */
+  public async recoverSchemaWithCorrection(
+    request: TeachingRequest,
+    previousErrors: readonly string[],
+  ): Promise<TeachingResponse> {
+    const classification = classifyValidationFailure(previousErrors);
+    if (!classification.providerRetryable) {
+      throw new ProviderSchemaError(
+        `${this.name} error is unrecoverable: ${classification.summary}`,
+        previousErrors,
+        this.name,
+      );
+    }
+
+    const reqId = request.requestId || `COGNORA-REC-${Date.now()}`;
+    const formattedPrompt = formatTeachingUserPrompt(request);
+    const correctionPrompt = formatCorrectionPrompt(
+      request.prompt,
+      previousErrors,
+    );
+    const messages = [
+      { role: "system", content: this.systemPrompt },
+      { role: "user", content: formattedPrompt },
+      { role: "user", content: correctionPrompt },
+    ];
+
+    const rawContent = await this.executeCompletionCall(
+      messages,
+      this.initialTimeoutMs,
+      reqId,
+      Math.round((this.systemPrompt.length + formattedPrompt.length + correctionPrompt.length) / 4),
+    );
+    const parsedData = extractJsonFromText(rawContent);
+    if (!parsedData) {
+      throw new NvidiaInvalidCompletionError(
+        `${this.name} correction output could not be parsed as structured JSON.`,
+        ["Invalid JSON format after bounded correction retry"],
+        this.name,
+      );
+    }
+
+    const normalizedData = normalizeTeachingResponse(parsedData);
+    const normalizedIntent = normalizeUserIntent(request.prompt);
+    const validation = validateTeachingResponse(normalizedData, {
+      expectedIntent: normalizedIntent,
+    });
+    if (validation.valid && validation.data) {
+      return this.finalizeResponse(validation.data, request);
+    }
+
+    const repaired = attemptDeterministicDslRepair(
+      normalizedData,
       validation.errors,
+      { expectedIntent: normalizedIntent },
+    );
+    if (repaired.repaired && repaired.data) {
+      return this.finalizeResponse(repaired.data, request);
+    }
+
+    throw new ProviderSchemaError(
+      `${this.name} correction failed Visual DSL validation: ${repaired.errors.join("; ")}`,
+      repaired.errors,
       this.name,
     );
   }

@@ -21,6 +21,14 @@ import { OllamaTeachingProvider } from "./ollama-provider";
 import { NvidiaGLMProvider, NvidiaNemotronProvider } from "./nvidia-provider";
 import { ProviderRouter } from "./provider-router";
 import { ProviderError, ProviderSchemaError } from "./provider-errors";
+import { DeterministicAlgorithmEngine } from "./deterministic-engine";
+import { ServerTeachingPlanner } from "../architecture/server-planner";
+import {
+  getCapabilityManifest,
+  selectRelevantCapabilities,
+} from "../architecture/capability-manifest";
+import { toProgressiveLessonBlueprint } from "../architecture/master-blueprint";
+import { CONTRACT_VERSIONS } from "../architecture/versions";
 
 import type { IncomingMessage, ServerResponse } from "http";
 import type { TeachingProvider } from "./teaching-provider";
@@ -311,18 +319,59 @@ export async function handleTeachingRequest(
 
   // eslint-disable-next-line no-console
   console.log(
-    `[COGNORA][TEACH][BACKEND][START] generationId=${generationId} requestId=${requestId} prompt="${requestValidation.data.prompt.slice(
-      0,
-      60,
-    )}"`,
+    `[COGNORA][TEACH][BACKEND][START] generationId=${generationId} requestId=${requestId} type=${
+      requestValidation.data.requestType || "full"
+    } prompt="${requestValidation.data.prompt.slice(0, 60)}"`,
   );
 
   const provider = options?.provider ?? getDefaultTeachingProvider();
-  const dedupKey = `${generationId}:${requestValidation.data.prompt
-    .trim()
-    .toLowerCase()}`;
+  const dedupKey = `${generationId}:${requestValidation.data.requestType || "full"}:${
+    requestValidation.data.unitId || ""
+  }:${requestValidation.data.prompt.trim().toLowerCase()}`;
 
   try {
+    // 1.5. Deterministic-first execution or Server-Driven Blueprint planning
+    if (requestValidation.data.requestType === "blueprint") {
+      const planResult = await ServerTeachingPlanner.plan(
+        {
+          ...requestValidation.data,
+          requestId,
+          generationId,
+        },
+        options?.provider ?? provider,
+      );
+      const lessonBlueprint = toProgressiveLessonBlueprint(planResult.blueprint);
+      sendJson(res, 200, {
+        topic: planResult.blueprint.understanding.topic,
+        message: JSON.stringify(lessonBlueprint),
+        blueprint: lessonBlueprint,
+        masterBlueprint: planResult.blueprint,
+        validation: planResult.validation,
+        source: planResult.source,
+        specVersion: CONTRACT_VERSIONS.TEACHING_SPEC,
+        manifestVersion: CONTRACT_VERSIONS.CAPABILITY_MANIFEST,
+        generationId,
+      });
+      return;
+    }
+
+    if (!options?.provider) {
+      const deterministicResponse = DeterministicAlgorithmEngine.tryExecute({
+        ...requestValidation.data,
+        requestId,
+        generationId,
+      });
+      if (deterministicResponse) {
+        deterministicResponse.generationId = generationId;
+        // eslint-disable-next-line no-console
+        console.log(
+          `[COGNORA][TEACH][BACKEND][DETERMINISTIC] generationId=${generationId} requestId=${requestId} topic="${deterministicResponse.topic || ""}"`,
+        );
+        sendJson(res, 200, deterministicResponse);
+        return;
+      }
+    }
+
     // 2. Coalesce duplicate in-flight generations
     let generationPromise = inFlightGenerations.get(dedupKey);
     if (!generationPromise) {
@@ -663,4 +712,112 @@ export async function handleVoiceHealthRequest(
       code: "CHATTERBOX_SERVICE_UNAVAILABLE" as VoiceErrorCode,
     });
   }
+}
+
+/**
+ * HTTP handler for POST /api/ai/plan
+ * Plans and validates a MasterTeachingBlueprint on the server before execution.
+ */
+export async function handlePlanRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  options?: ServerHandlerOptions,
+): Promise<void> {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    sendJson(res, 405, { error: "Method Not Allowed. Only POST is supported." });
+    return;
+  }
+
+  let body: unknown;
+  try {
+    body = await parseJsonBody(req);
+  } catch {
+    sendJson(res, 400, { error: "Malformed or unreadable JSON request body." });
+    return;
+  }
+
+  const reqVal = validateTeachingRequest(body);
+  if (!reqVal.valid || !reqVal.data) {
+    sendJson(res, 400, { error: "Invalid planning request.", details: reqVal.errors });
+    return;
+  }
+
+  const provider = options?.provider ?? getDefaultTeachingProvider();
+  const planResult = await ServerTeachingPlanner.plan(reqVal.data, provider);
+  sendJson(res, 200, {
+    ...planResult,
+    lessonBlueprint: toProgressiveLessonBlueprint(planResult.blueprint),
+    contractVersions: CONTRACT_VERSIONS,
+  });
+}
+
+/**
+ * HTTP handler for GET /api/ai/capabilities
+ * Exposes the Dynamic Visual Capability Manifest derived from VisualElementRegistry.
+ */
+export function handleCapabilitiesRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+): void {
+  const rawUrl = req.url || "";
+  const queryStart = rawUrl.indexOf("?");
+  const params = new URLSearchParams(queryStart >= 0 ? rawUrl.slice(queryStart + 1) : "");
+  const prompt = params.get("prompt");
+
+  if (prompt && prompt.trim()) {
+    const selected = selectRelevantCapabilities({ prompt: prompt.trim() });
+    sendJson(res, 200, {
+      mode: "filtered",
+      contractVersions: CONTRACT_VERSIONS,
+      ...selected,
+    });
+    return;
+  }
+
+  const fullManifest = getCapabilityManifest();
+  sendJson(res, 200, {
+    mode: "full",
+    contractVersions: CONTRACT_VERSIONS,
+    manifest: fullManifest,
+  });
+}
+
+/**
+ * Shared HTTP route dispatcher for all /api/ai/* and /api/voice/* endpoints
+ * used by both Vite dev/preview middleware and the standalone production server.
+ */
+export async function handleAiHttpRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  options?: ServerHandlerOptions,
+): Promise<boolean> {
+  const url = req.url ? req.url.split("?")[0] : "";
+
+  if (url === "/api/ai/teach") {
+    await handleTeachingRequest(req, res, options);
+    return true;
+  }
+  if (url === "/api/ai/plan") {
+    await handlePlanRequest(req, res, options);
+    return true;
+  }
+  if (url === "/api/ai/capabilities") {
+    handleCapabilitiesRequest(req, res);
+    return true;
+  }
+  if (url === "/api/ai/provider-info") {
+    handleProviderInfoRequest(req, res, options);
+    return true;
+  }
+  if (url === "/api/voice/synthesize" || url === "/api/ai/voice/synthesize") {
+    await handleVoiceSynthesisRequest(req, res);
+    return true;
+  }
+  if (url === "/api/voice/health" || url === "/api/ai/voice/health") {
+    await handleVoiceHealthRequest(req, res);
+    return true;
+  }
+
+  return false;
 }

@@ -270,7 +270,7 @@ describe("NvidiaGLMProvider", () => {
       expect(body.model).toBe(NVIDIA_DEFAULT_WIRE_MODEL);
       expect(provider.getModel()).toBe(NVIDIA_DEFAULT_MODEL);
       expect(body.max_tokens).toBe(NVIDIA_DEFAULT_MAX_TOKENS);
-      expect(NVIDIA_DEFAULT_MAX_TOKENS).toBe(4096);
+      expect(NVIDIA_DEFAULT_MAX_TOKENS).toBe(64000);
       expect(body.temperature).toBe(0);
       expect(body.stream).toBe(true);
       expect(body.reasoning_effort).toBe("high");

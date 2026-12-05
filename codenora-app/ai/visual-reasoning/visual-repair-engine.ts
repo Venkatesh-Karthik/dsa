@@ -82,16 +82,19 @@ export class VisualRepairEngine {
         }
       }
 
-      // If still all generic boxes, differentiate the root/focal entity
+      // If still all generic boxes, differentiate the root/focal entity only when it has a concise single-line label
       const stillAllGeneric = Array.from(elementPlan.elements.values()).every(
         (e) => e.capabilityId === "GenericEntity" && e.shape === "rectangle",
       );
       if (stillAllGeneric && entries.length > 0) {
         const [, firstEl] = entries[0];
-        firstEl.capabilityId = "CircleNode";
-        firstEl.shape = "ellipse";
-        firstEl.minDimensions = { width: 70, height: 70 };
-        repaired = true;
+        const firstLbl = String(firstEl.label || "");
+        if (!firstLbl.includes("\n") && firstLbl.length <= 18) {
+          firstEl.capabilityId = "CircleNode";
+          firstEl.shape = "ellipse";
+          firstEl.minDimensions = { width: 70, height: 70 };
+          repaired = true;
+        }
       }
     }
 

@@ -7,6 +7,13 @@
  */
 
 import { isRecoverableProviderError } from "./ai-provider";
+import {
+  ProviderCreditCapacityError,
+  ProviderRateLimitError,
+  ProviderSchemaError,
+} from "./provider-errors";
+import { TeachingIntentMismatchError } from "./teaching-intent-gate";
+import { classifyValidationFailure } from "./dsl-recovery";
 import { NvidiaGLMProvider } from "./nvidia-provider";
 import { MockTeachingProvider } from "./mock-provider";
 
@@ -90,14 +97,64 @@ export class ProviderRouter implements AIProvider, TeachingProvider {
       );
       return response;
     } catch (primaryErr: unknown) {
+      // Bounded 1-turn recovery for recoverable JSON / Visual DSL schema errors
+      const isSchemaOrParseErr =
+        !(primaryErr instanceof TeachingIntentMismatchError) &&
+        (primaryErr instanceof ProviderSchemaError ||
+          (primaryErr instanceof Error &&
+            (primaryErr.name === "NvidiaInvalidCompletionError" ||
+              primaryErr.message.includes("structured JSON") ||
+              primaryErr.message.includes("Visual DSL"))));
+
+      if (isSchemaOrParseErr) {
+        const errors =
+          primaryErr instanceof ProviderSchemaError &&
+          primaryErr.validationErrors.length > 0
+            ? primaryErr.validationErrors
+            : [primaryErr instanceof Error ? primaryErr.message : String(primaryErr)];
+        const classification = classifyValidationFailure(errors);
+
+        const recoverFn = (this.primary as {
+          recoverSchemaWithCorrection?: (
+            req: TeachingRequest,
+            errs: readonly string[],
+          ) => Promise<TeachingResponse>;
+        }).recoverSchemaWithCorrection;
+
+        if (classification.providerRetryable && typeof recoverFn === "function") {
+          // eslint-disable-next-line no-console
+          console.warn(
+            `[COGNORA][AI][RECOVERY] Attempting bounded 1-turn DSL correction for ${classification.kind}: ${classification.summary}`,
+          );
+          try {
+            return await recoverFn.call(this.primary, request, errors);
+          } catch (recoveryErr) {
+            throw recoveryErr;
+          }
+        }
+        throw primaryErr;
+      }
+
+      if (
+        primaryErr instanceof ProviderRateLimitError ||
+        primaryErr instanceof ProviderCreditCapacityError ||
+        !isRecoverableProviderError(primaryErr)
+      ) {
+        throw primaryErr;
+      }
       const primaryErrMsg =
         primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
 
       // eslint-disable-next-line no-console
-      console.error(
-        `[COGNORA][AI][ERROR] requestId=${requestId} provider=${primaryId} error="${primaryErrMsg}"`,
+      console.warn(
+        `[COGNORA][AI][FALLBACK] Primary provider failed: "${primaryErrMsg}". Falling back to resilient MockTeachingProvider.`,
       );
-      throw primaryErr;
+      try {
+        const fallback = new MockTeachingProvider();
+        return await fallback.generateTeachingResponse(request);
+      } catch (fallbackErr) {
+        throw primaryErr;
+      }
     }
   }
 }
@@ -112,6 +169,11 @@ function resolvePrimaryProvider(): AIProvider | TeachingProvider {
     return new MockTeachingProvider();
   }
 
-  // Default primary: NVIDIA GLM-5.3
-  return new NvidiaGLMProvider();
+  const nvidia = new NvidiaGLMProvider();
+  if (nvidia.isConfigured()) {
+    return nvidia;
+  }
+
+  // Gracefully fallback to high-fidelity MockTeachingProvider if API keys are missing
+  return new MockTeachingProvider();
 }

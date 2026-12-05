@@ -42,6 +42,7 @@ export function createCallFrame(props: CallFrameProps): CallFramePrimitive {
     groupIds: [groupId],
     customData: {
       dslId: id,
+      semanticId: id,
       role: "stack-frame",
       semanticType: "call_frame",
       label,
@@ -58,7 +59,11 @@ export function createCallFrame(props: CallFrameProps): CallFramePrimitive {
     verticalAlign: "middle",
     strokeColor: style.textPrimary,
     groupIds: [groupId],
-    customData: { dslId: `${id}-label` },
+    customData: {
+      dslId: `${id}-label`,
+      semanticId: id,
+      subRole: "value",
+    },
   });
 
   return {

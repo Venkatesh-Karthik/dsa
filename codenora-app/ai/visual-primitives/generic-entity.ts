@@ -31,6 +31,75 @@ export interface GenericEntityPrimitive {
   allElements: ExcalidrawElement[];
 }
 
+/**
+ * Deterministically wraps long lines in entity labels at word/arrow boundaries
+ * so cards never expand into ultra-wide single-line strips that break layout bounds.
+ */
+export function wrapEntityLabel(
+  label: string,
+  maxCharsPerLine = 34,
+): string {
+  if (!label) {
+    return "";
+  }
+  const rawLines = label.split("\n");
+  const outLines: string[] = [];
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trimEnd();
+    if (trimmed.length <= maxCharsPerLine) {
+      outLines.push(trimmed);
+      continue;
+    }
+    const tokens = trimmed.split(/\s+/);
+    let curr = "";
+    for (const tok of tokens) {
+      if (!curr) {
+        curr = tok;
+      } else if (curr.length + 1 + tok.length <= maxCharsPerLine) {
+        curr = `${curr} ${tok}`;
+      } else {
+        outLines.push(curr);
+        curr = tok;
+      }
+    }
+    if (curr) {
+      outLines.push(curr);
+    }
+  }
+
+  return outLines.join("\n");
+}
+
+/**
+ * Single source of truth for GenericEntity dimensions shared between
+ * layout-engine bounds measurement and primitive rendering.
+ */
+export function computeGenericEntityDimensions(
+  label: string,
+  baseWidth: number,
+  baseHeight: number,
+  maxCharsPerLine = 34,
+): { width: number; height: number; wrappedLabel: string } {
+  const fontSize = TOKENS.TYPOGRAPHY.NodePrimary.fontSize;
+  const wrappedLabel = wrapEntityLabel(label ?? "", maxCharsPerLine);
+  const lines = wrappedLabel ? wrappedLabel.split("\n") : [];
+  const maxLineLen =
+    lines.length > 0 ? Math.max(...lines.map((l) => l.length)) : 0;
+  const PADDING_X = 18;
+  const PADDING_Y = 14;
+  const estTextWidth = Math.ceil(maxLineLen * (fontSize * 0.62));
+  const estTextHeight = Math.ceil(
+    Math.max(1, lines.length) * (fontSize * 1.35),
+  );
+
+  return {
+    width: Math.max(baseWidth, estTextWidth + PADDING_X * 2),
+    height: Math.max(baseHeight, estTextHeight + PADDING_Y * 2),
+    wrappedLabel,
+  };
+}
+
 export function createGenericEntity(
   props: GenericEntityProps,
 ): GenericEntityPrimitive {
@@ -52,23 +121,15 @@ export function createGenericEntity(
 
   const style = mapSemanticStateToNodeTokens(highlight);
   const groupId = `${id}-group`;
+  const PADDING_X = 18;
 
-  // Measure text dimensions to prevent text from escaping container bounds
-  const fontSize = TOKENS.TYPOGRAPHY.NodePrimary.fontSize;
-  const labelStr = label ?? "";
-  const lines = labelStr ? labelStr.split("\n") : [];
-  const maxLineLen =
-    lines.length > 0 ? Math.max(...lines.map((l) => l.length)) : 0;
-  const PADDING_X = 14;
-  const PADDING_Y = 12;
-  const estTextWidth = Math.ceil(maxLineLen * (fontSize * 0.48));
-  const estTextHeight = Math.ceil(
-    Math.max(1, lines.length) * (fontSize * 1.25),
-  );
-
-  // Container bounds must dynamically expand if label exceeds base width or height
-  const effectiveWidth = Math.max(width, estTextWidth + PADDING_X * 2);
-  const effectiveHeight = Math.max(height, estTextHeight + PADDING_Y * 2);
+  const maxChars =
+    role === "summary" || role === "legend" || width >= 360 ? 52 : 34;
+  const {
+    width: effectiveWidth,
+    height: effectiveHeight,
+    wrappedLabel,
+  } = computeGenericEntityDimensions(label ?? "", width, height, maxChars);
 
   const entity = newElement({
     type: shape,
@@ -88,15 +149,19 @@ export function createGenericEntity(
       dslId: id,
       role,
       semanticType: "entity",
-      label,
+      label: wrappedLabel,
     },
   });
 
-  const textLabel = newTextElement({
-    text: label,
-    x: x + effectiveWidth / 2,
-    y: y + effectiveHeight / 2,
-    width: effectiveWidth - PADDING_X * 2,
+  const estTextW = Math.max(20, effectiveWidth - PADDING_X * 2);
+  const estTextH = Math.max(20, effectiveHeight - 28);
+  const textX = x + Math.round((effectiveWidth - estTextW) / 2);
+  const textY = y + Math.round((effectiveHeight - estTextH) / 2);
+  const rawTextLabel = newTextElement({
+    text: wrappedLabel,
+    x: textX,
+    y: textY,
+    width: estTextW,
     fontSize: TOKENS.TYPOGRAPHY.NodePrimary.fontSize,
     fontFamily: TOKENS.TYPOGRAPHY.NodePrimary.fontFamily,
     textAlign: "center",
@@ -105,6 +170,12 @@ export function createGenericEntity(
     containerId: shape === "rectangle" ? entity.id : undefined,
     groupIds: [groupId],
     customData: { dslId: `${id}-label` },
+  });
+  const textLabel = newElementWith(rawTextLabel, {
+    x: textX,
+    y: textY,
+    width: estTextW,
+    height: estTextH,
   });
 
   const finalEntity =

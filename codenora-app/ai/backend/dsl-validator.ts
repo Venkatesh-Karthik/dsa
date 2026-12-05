@@ -19,6 +19,14 @@ import type {
   ArrayElementHighlight,
 } from "../visual-dsl";
 
+import { VisualElementRegistry } from "../visual-elements/element-registry";
+import { validateChartData } from "../visual-primitives/chart-primitive";
+import { validateMoleculeStructure } from "../visual-primitives/science-visualization";
+import {
+  isGenericPlaceholderText,
+  isInternalIdentifierText,
+} from "../visual-reasoning/text-sanitizer";
+
 const VALID_ACTION_TYPES = new Set<string>([
   "create_box",
   "create_text",
@@ -36,6 +44,7 @@ const VALID_ACTION_TYPES = new Set<string>([
   "create_matrix",
   "create_explanation_block",
   "create_divider",
+  "create_visual_element",
   "annotate_pointer",
   "highlight",
   "delete",
@@ -104,8 +113,8 @@ const VALID_DIRECTIONS = new Set<ArrowDirection>([
   "none",
 ]);
 
-export const MAX_VISUAL_ACTIONS = 80;
-export const MAX_EXPLANATION_STEPS = 50;
+export const MAX_VISUAL_ACTIONS = 150;
+export const MAX_EXPLANATION_STEPS = 100;
 export const MAX_LABEL_LENGTH = 300;
 
 export interface ValidationResult<T> {
@@ -128,10 +137,18 @@ export function validateTeachingRequest(
 
   const req = input as Record<string, unknown>;
 
+  const maxPromptChars =
+    req.requestType === "blueprint" ||
+    req.requestType === "unit" ||
+    req.requestType === "replan"
+      ? 16000
+      : 4000;
   if (typeof req.prompt !== "string" || req.prompt.trim().length === 0) {
     errors.push("Field 'prompt' must be a non-empty string.");
-  } else if (req.prompt.length > 4000) {
-    errors.push("Field 'prompt' exceeds maximum length of 4000 characters.");
+  } else if (req.prompt.length > maxPromptChars) {
+    errors.push(
+      `Field 'prompt' exceeds maximum length of ${maxPromptChars} characters.`,
+    );
   }
 
   if (req.context !== undefined) {
@@ -186,6 +203,11 @@ export function validateTeachingRequest(
     data: {
       prompt: (req.prompt as string).trim(),
       context: req.context as TeachingRequest["context"],
+      ...(typeof req.requestType === "string"
+        ? { requestType: req.requestType as TeachingRequest["requestType"] }
+        : {}),
+      ...(typeof req.unitId === "string" ? { unitId: req.unitId } : {}),
+      ...(typeof req.timeoutMs === "number" ? { timeoutMs: req.timeoutMs } : {}),
     },
   };
 }
@@ -645,6 +667,63 @@ export function normalizeVisualAction(action: unknown): unknown {
   }
   const act = { ...(action as Record<string, unknown>) };
 
+  // Convert connector shorthand or connector-category create_visual_element -> create_arrow
+  const CONNECTOR_VARIANT_RE =
+    /^(?:co[nm]n?|connector)[-_](straight|elbow|orthogonal|curved|bezier|arc|bidirectional|dashed|dotted|branching)$/i;
+  const rawActionConnMatch =
+    typeof act.type === "string" ? act.type.match(CONNECTOR_VARIANT_RE) : null;
+  if (rawActionConnMatch) {
+    const variant = rawActionConnMatch[1].toLowerCase();
+    act.type = "create_arrow";
+    act.from = act.from || act.source || "";
+    act.to = act.to || act.target || "";
+    act.id =
+      act.id || `arrow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (variant === "bidirectional") {
+      act.direction = act.direction || "bidirectional";
+    }
+    if (variant === "dashed" || variant === "dotted") {
+      act.style = { ...((act.style as object) || {}), strokeStyle: variant };
+    }
+    if (variant === "elbow" || variant === "orthogonal") {
+      act.style = { ...((act.style as object) || {}), elbowed: true };
+    }
+    if (typeof act.label === "string" && isInternalIdentifierText(act.label)) {
+      delete act.label;
+    }
+  }
+
+  if (act.type === "create_visual_element" && typeof act.elementType === "string") {
+    // Repair common connector prefix typos (e.g. com_straight -> conn_straight)
+    const connTypos = act.elementType.match(CONNECTOR_VARIANT_RE);
+    if (connTypos) {
+      const variant = connTypos[1].toLowerCase();
+      act.elementType = `conn_${variant}`;
+      const fromRef = act.from || act.source || (act.properties as any)?.from || (act.properties as any)?.source;
+      const toRef = act.to || act.target || (act.properties as any)?.to || (act.properties as any)?.target;
+      if (typeof fromRef === "string" && typeof toRef === "string" && fromRef && toRef) {
+        act.type = "create_arrow";
+        act.from = fromRef;
+        act.to = toRef;
+        if (variant === "bidirectional") {
+          act.direction = act.direction || "bidirectional";
+        }
+        if (variant === "dashed" || variant === "dotted") {
+          act.style = { ...((act.style as object) || {}), strokeStyle: variant };
+        }
+        if (variant === "elbow" || variant === "orthogonal") {
+          act.style = { ...((act.style as object) || {}), elbowed: true };
+        }
+      }
+    }
+    if (typeof act.label === "string" && isInternalIdentifierText(act.label)) {
+      delete act.label;
+    }
+    if (typeof act.title === "string" && isInternalIdentifierText(act.title)) {
+      delete act.title;
+    }
+  }
+
   // Convert connect -> create_arrow
   if (act.type === "connect") {
     act.type = "create_arrow";
@@ -660,12 +739,14 @@ export function normalizeVisualAction(action: unknown): unknown {
     act.target = act.target || act.id || "";
   }
 
-  // Convert update -> highlight with state / label message
+  // Preserve genuine label/value/properties updates; only convert state-only updates to highlight
   if (act.type === "update") {
-    act.type = "highlight";
     act.target = act.target || act.id || "";
-    act.color = act.color || "primary";
-    act.message = act.state || act.label || "";
+    if (act.label === undefined && act.value === undefined && act.properties === undefined) {
+      act.type = "highlight";
+      act.color = act.color || "primary";
+      act.message = act.state || "";
+    }
   }
 
   // Convert shorthand model primitive creation types
@@ -897,9 +978,15 @@ export function normalizeVisualAction(action: unknown): unknown {
     (act.type.startsWith("create_") ||
       act.type.startsWith("make_") ||
       Boolean(act.label) ||
-      Boolean(act.text))
+      Boolean(act.text) ||
+      Boolean(act.title))
   ) {
-    act.label = String(act.label || act.text || act.title || act.type || "");
+    const cleanCandidate = String(act.label || act.text || act.title || "").trim();
+    if (cleanCandidate && !isInternalIdentifierText(cleanCandidate)) {
+      act.label = cleanCandidate;
+    } else if (typeof act.label === "string" && isInternalIdentifierText(act.label)) {
+      delete act.label;
+    }
     act.type = "create_box";
     if (!act.id && act.target) {
       act.id = act.target;
@@ -1522,13 +1609,17 @@ export function validateVisualAction(
     case "create_box": {
       if (act.label !== undefined && typeof act.label !== "string") {
         errors.push(`${prefix}.label must be a string.`);
-      } else if (
-        typeof act.label === "string" &&
-        act.label.length > MAX_LABEL_LENGTH
-      ) {
-        errors.push(
-          `${prefix}.label exceeds maximum length of ${MAX_LABEL_LENGTH} characters.`,
-        );
+      } else if (typeof act.label === "string") {
+        if (act.label.length > MAX_LABEL_LENGTH) {
+          errors.push(
+            `${prefix}.label exceeds maximum length of ${MAX_LABEL_LENGTH} characters.`,
+          );
+        }
+        if (isGenericPlaceholderText(act.label) || isInternalIdentifierText(act.label)) {
+          errors.push(
+            `${prefix}.label '${act.label}' cannot be a generic placeholder or internal identifier.`,
+          );
+        }
       }
       break;
     }
@@ -1536,10 +1627,17 @@ export function validateVisualAction(
     case "create_text": {
       if (typeof act.text !== "string") {
         errors.push(`${prefix}.text must be a string.`);
-      } else if (act.text.length > MAX_LABEL_LENGTH) {
-        errors.push(
-          `${prefix}.text exceeds maximum length of ${MAX_LABEL_LENGTH} characters.`,
-        );
+      } else {
+        if (act.text.length > MAX_LABEL_LENGTH) {
+          errors.push(
+            `${prefix}.text exceeds maximum length of ${MAX_LABEL_LENGTH} characters.`,
+          );
+        }
+        if (isGenericPlaceholderText(act.text) || isInternalIdentifierText(act.text)) {
+          errors.push(
+            `${prefix}.text '${act.text}' cannot be a generic placeholder or internal identifier.`,
+          );
+        }
       }
       break;
     }
@@ -1547,13 +1645,17 @@ export function validateVisualAction(
     case "create_circle": {
       if (act.label !== undefined && typeof act.label !== "string") {
         errors.push(`${prefix}.label must be a string.`);
-      } else if (
-        typeof act.label === "string" &&
-        act.label.length > MAX_LABEL_LENGTH
-      ) {
-        errors.push(
-          `${prefix}.label exceeds maximum length of ${MAX_LABEL_LENGTH} characters.`,
-        );
+      } else if (typeof act.label === "string") {
+        if (act.label.length > MAX_LABEL_LENGTH) {
+          errors.push(
+            `${prefix}.label exceeds maximum length of ${MAX_LABEL_LENGTH} characters.`,
+          );
+        }
+        if (isGenericPlaceholderText(act.label) || isInternalIdentifierText(act.label)) {
+          errors.push(
+            `${prefix}.label '${act.label}' cannot be a generic placeholder or internal identifier.`,
+          );
+        }
       }
       break;
     }
@@ -1564,6 +1666,9 @@ export function validateVisualAction(
       }
       if (typeof act.to !== "string" || act.to.trim().length === 0) {
         errors.push(`${prefix}.to must be a non-empty string.`);
+      }
+      if (typeof act.label === "string" && isInternalIdentifierText(act.label)) {
+        errors.push(`${prefix}.label '${act.label}' cannot be an internal identifier.`);
       }
       if (
         act.direction !== undefined &&
@@ -1718,6 +1823,81 @@ export function validateVisualAction(
         !Array.isArray(act.rows[0])
       ) {
         errors.push(`${prefix}.rows must be a non-empty 2D array.`);
+      }
+      break;
+    }
+
+    case "create_visual_element": {
+      const regDef =
+        typeof act.elementType === "string"
+          ? VisualElementRegistry.get(act.elementType)
+          : undefined;
+      if (
+        typeof act.elementType !== "string" ||
+        !regDef
+      ) {
+        errors.push(
+          `${prefix}.elementType '${String(act.elementType)}' must be a registered visual element type.`,
+        );
+      } else if (regDef.category === "connectors") {
+        errors.push(
+          `${prefix}.elementType '${act.elementType}' is a connector and requires valid 'from' and 'to' relationship endpoints.`,
+        );
+      } else {
+        if (
+          typeof act.label === "string" &&
+          (isGenericPlaceholderText(act.label) || isInternalIdentifierText(act.label))
+        ) {
+          errors.push(
+            `${prefix}.label '${act.label}' cannot be a generic placeholder or internal identifier.`,
+          );
+        }
+        if (
+          typeof act.title === "string" &&
+          (isGenericPlaceholderText(act.title) || isInternalIdentifierText(act.title))
+        ) {
+          errors.push(
+            `${prefix}.title '${act.title}' cannot be a generic placeholder or internal identifier.`,
+          );
+        }
+        if (act.properties && typeof act.properties === "object") {
+          const p = act.properties as Record<string, any>;
+          if (Array.isArray(p.nodes)) {
+            for (const n of p.nodes) {
+              if (n && typeof n.label === "string" && isGenericPlaceholderText(n.label)) {
+                errors.push(
+                  `${prefix}.properties.nodes contains generic placeholder label '${n.label}'.`,
+                );
+              }
+            }
+          }
+          if (act.elementType.startsWith("chart_") && p.series) {
+            const chartVal = validateChartData({
+              id: String(act.id || "chart"),
+              x: 0,
+              y: 0,
+              chartType: act.elementType.replace(/^chart_/, "") as any,
+              series: p.series,
+              selectedSeriesId: p.selectedSeriesId,
+              selectedPoint: p.selectedPoint,
+            });
+            if (!chartVal.valid) {
+              errors.push(...chartVal.errors.map((e) => `${prefix}: ${e}`));
+            }
+          }
+          if (act.elementType === "science_molecule" && (p.atoms || p.bonds)) {
+            const molVal = validateMoleculeStructure({
+              id: String(act.id || "mol"),
+              x: 0,
+              y: 0,
+              atoms: p.atoms,
+              bonds: p.bonds,
+            });
+            if (!molVal.valid) {
+              errors.push(...molVal.errors.map((e) => `${prefix}: ${e}`));
+            }
+          }
+        }
       }
       break;
     }
@@ -2588,6 +2768,59 @@ export function validateTeachingResponse(
         errors.push(
           "Field 'lesson.steps' must be an array of TeachingStep objects.",
         );
+      }
+    }
+  }
+
+  if (res.visualLesson !== undefined) {
+    if (
+      !res.visualLesson ||
+      typeof res.visualLesson !== "object" ||
+      Array.isArray(res.visualLesson)
+    ) {
+      errors.push("Field 'visualLesson', if provided, must be an object.");
+    } else {
+      const vl = res.visualLesson as Record<string, unknown>;
+      if (vl.title !== undefined && (typeof vl.title !== "string" || vl.title.trim().length === 0)) {
+        errors.push("Field 'visualLesson.title', if provided, must be a non-empty string.");
+      }
+      if (vl.initialScene !== undefined && !Array.isArray(vl.initialScene)) {
+        errors.push("Field 'visualLesson.initialScene' must be an array of VisualAction items.");
+      }
+      if (vl.transformations !== undefined) {
+        if (!Array.isArray(vl.transformations)) {
+          errors.push("Field 'visualLesson.transformations' must be an array.");
+        } else {
+          vl.transformations.forEach((tr, tIdx) => {
+            const trPrefix = `visualLesson.transformations[${tIdx}]`;
+            if (!tr || typeof tr !== "object" || Array.isArray(tr)) {
+              errors.push(`${trPrefix} must be an object.`);
+              return;
+            }
+            const t = tr as Record<string, unknown>;
+            if (typeof t.title !== "string" || t.title.trim().length === 0) {
+              errors.push(`${trPrefix}.title must be a non-empty string.`);
+            }
+            const ops = Array.isArray(t.operations)
+              ? t.operations
+              : Array.isArray(t.visual_actions)
+              ? t.visual_actions
+              : null;
+            if (t.operations !== undefined && !Array.isArray(t.operations)) {
+              errors.push(`${trPrefix}.operations, if provided, must be an array.`);
+            }
+            if (t.visual_actions !== undefined && !Array.isArray(t.visual_actions)) {
+              errors.push(`${trPrefix}.visual_actions, if provided, must be an array.`);
+            }
+            if (ops) {
+              const stepSeenIds = new Set<string>();
+              ops.forEach((act, actIdx) => {
+                const actErrors = validateVisualAction(act, actIdx, stepSeenIds);
+                errors.push(...actErrors.map((e) => `${trPrefix}.${e}`));
+              });
+            }
+          });
+        }
       }
     }
   }

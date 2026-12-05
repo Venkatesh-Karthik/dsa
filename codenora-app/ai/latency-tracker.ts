@@ -148,3 +148,80 @@ export class LatencyTracker {
 export function createLatencyTracker(): LatencyTracker {
   return new LatencyTracker();
 }
+
+export type PerformanceStageName =
+  | "intent_classification"
+  | "blueprint_planning"
+  | "unit_generation"
+  | "validation"
+  | "deterministic_execution"
+  | "spatial_layout"
+  | "canvas_render"
+  | "total";
+
+export interface StageMetricsSummary {
+  stage: PerformanceStageName;
+  count: number;
+  lastMs: number;
+  avgMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1));
+  return Math.round(sorted[idx] * 100) / 100;
+}
+
+/**
+ * Bounded-memory stage latency aggregator reporting p50/p95 timings across
+ * the hybrid planning -> validation -> deterministic execution -> layout -> render pipeline.
+ */
+export class PerformanceMetricsRecorder {
+  private readonly samples = new Map<PerformanceStageName, number[]>();
+  private readonly maxSamplesPerStage = 200;
+
+  record(stage: PerformanceStageName, durationMs: number): void {
+    const val = Math.max(0, Math.round(durationMs * 100) / 100);
+    const list = this.samples.get(stage) || [];
+    list.push(val);
+    if (list.length > this.maxSamplesPerStage) {
+      list.shift();
+    }
+    this.samples.set(stage, list);
+  }
+
+  getStageSummary(stage: PerformanceStageName): StageMetricsSummary {
+    const raw = this.samples.get(stage) || [];
+    if (raw.length === 0) {
+      return { stage, count: 0, lastMs: 0, avgMs: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 };
+    }
+    const sorted = [...raw].sort((a, b) => a - b);
+    const sum = raw.reduce((acc, v) => acc + v, 0);
+    return {
+      stage,
+      count: raw.length,
+      lastMs: raw[raw.length - 1],
+      avgMs: Math.round((sum / raw.length) * 100) / 100,
+      p50Ms: percentile(sorted, 0.5),
+      p95Ms: percentile(sorted, 0.95),
+      maxMs: sorted[sorted.length - 1],
+    };
+  }
+
+  getAllSummaries(): Record<string, StageMetricsSummary> {
+    const out: Record<string, StageMetricsSummary> = {};
+    for (const stage of this.samples.keys()) {
+      out[stage] = this.getStageSummary(stage);
+    }
+    return out;
+  }
+
+  reset(): void {
+    this.samples.clear();
+  }
+}
+
+export const globalPerformanceRecorder = new PerformanceMetricsRecorder();

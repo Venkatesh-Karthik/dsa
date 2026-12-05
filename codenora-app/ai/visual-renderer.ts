@@ -43,6 +43,7 @@ import {
   computeSceneBounds,
   TREE_LAYOUT,
 } from "./layout-engine";
+import { createVisualElementByType } from "./visual-elements/canvas-element-inserter";
 import { createGenericEntity } from "./visual-primitives/generic-entity";
 
 import {
@@ -2595,6 +2596,27 @@ export function renderAction(
       return renderCreateDivider(action, context);
     case "annotate_pointer":
       return renderAnnotatePointer(action, context);
+    case "create_visual_element": {
+      const created = createVisualElementByType(action.elementType, {
+        ...(action.properties || {}),
+        id: action.id,
+        label: action.label,
+        title: action.title,
+      });
+      if (!created) {
+        context.addError(
+          `Unknown visual elementType '${action.elementType}' for '${action.id}'.`,
+        );
+        return [];
+      }
+      context.register(
+        action.id,
+        created.primaryElement,
+        undefined,
+        created.allElements,
+      );
+      return created.allElements;
+    }
     default: {
       const exhaustiveCheck: never = action;
       context.addError(

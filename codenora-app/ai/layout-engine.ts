@@ -9,6 +9,9 @@ import {
   normalizeRows,
   computeTableColumnWidths,
 } from "./visual-primitives/table-primitive";
+import { computeGenericEntityDimensions } from "./visual-primitives/generic-entity";
+import { TOKENS } from "./visual-primitives/design-tokens";
+import { VisualElementRegistry } from "./visual-elements/element-registry";
 
 export interface EntityVisualBounds {
   width: number;
@@ -18,7 +21,84 @@ export interface EntityVisualBounds {
 /**
  * Content-aware bounds measurement for semantic entities before layout coordinates are committed.
  */
+const ENTITY_BOUNDS_CACHE_MAX = 512;
+const entityBoundsCache = new Map<string, EntityVisualBounds>();
+
+function buildEntityBoundsCacheKey(entity: SemanticEntity): string {
+  const props = entity.properties || {};
+  const summarizeList = (val: unknown) =>
+    Array.isArray(val)
+      ? `${val.length}:${val
+          .slice(0, 12)
+          .map((item: any) =>
+            typeof item === "string"
+              ? item
+              : item?.label || item?.title || item?.name || item?.symbol || item?.id || "",
+          )
+          .join("|")}`
+      : "";
+  return JSON.stringify([
+    entity.id,
+    entity.primitiveType,
+    entity.semanticRole || "",
+    entity.label || "",
+    entity.value ?? "",
+    entity.state || "",
+    props.elementType ?? "",
+    props.width ?? null,
+    props.height ?? null,
+    props.diameter ?? null,
+    props.title ?? "",
+    props.formula ?? "",
+    props.kind ?? "",
+    summarizeList(props.rows),
+    summarizeList(props.columns),
+    summarizeList(props.elements),
+    summarizeList(props.nodes),
+    summarizeList(props.items),
+    summarizeList(props.lanes),
+    summarizeList(props.edges),
+    summarizeList(props.leftItems),
+    summarizeList(props.rightItems),
+    summarizeList(props.branches),
+    summarizeList(props.atoms),
+    summarizeList(props.forces),
+    summarizeList(props.components),
+    summarizeList(props.labels),
+  ]);
+}
+
+export function invalidateEntityBoundsCache(entityId?: string): void {
+  if (!entityId) {
+    entityBoundsCache.clear();
+    return;
+  }
+  const needle = `["${entityId}"`;
+  for (const key of entityBoundsCache.keys()) {
+    if (key.startsWith(needle)) {
+      entityBoundsCache.delete(key);
+    }
+  }
+}
+
 export function measureEntityBounds(entity: SemanticEntity): EntityVisualBounds {
+  const key = buildEntityBoundsCacheKey(entity);
+  const cached = entityBoundsCache.get(key);
+  if (cached) {
+    return { ...cached };
+  }
+  const computed = measureEntityBoundsUncached(entity);
+  if (entityBoundsCache.size >= ENTITY_BOUNDS_CACHE_MAX) {
+    const oldest = entityBoundsCache.keys().next().value;
+    if (oldest !== undefined) {
+      entityBoundsCache.delete(oldest);
+    }
+  }
+  entityBoundsCache.set(key, computed);
+  return { ...computed };
+}
+
+function measureEntityBoundsUncached(entity: SemanticEntity): EntityVisualBounds {
   switch (entity.primitiveType) {
     case "Table": {
       const rawCols =
@@ -43,15 +123,48 @@ export function measureEntityBounds(entity: SemanticEntity): EntityVisualBounds 
         height: Math.max(100, totalHeight),
       };
     }
-    case "GraphNode":
+    case "GraphNode": {
+      const baseD = (entity.properties?.diameter as number) || 64;
+      const rawLbl = String(entity.label || entity.value || "").trim();
+      const lines = rawLbl ? rawLbl.split("\n") : [""];
+      const maxChars = Math.max(...lines.map((l) => l.length), 0);
+      const estW = Math.ceil(maxChars * (15 * 0.62)) + 28;
+      const estH = Math.ceil(Math.max(1, lines.length) * (15 * 1.35)) + 24;
+      const d = Math.max(baseD, estW, estH);
+      return { width: d, height: d };
+    }
     case "TreeNode":
     case "StateNode": {
       const diameter = (entity.properties?.diameter as number) || 64;
       return { width: diameter, height: diameter };
     }
     case "ArrayCell": {
-      const w = (entity.properties?.width as number) || 64;
-      const h = (entity.properties?.height as number) || 64;
+      const rawText = String(entity.value ?? entity.label ?? "").trim();
+      const textWidth = rawText.length > 4 ? Math.ceil(rawText.length * 10 + 24) : 64;
+      const w = (entity.properties?.width as number) ?? Math.max(64, textWidth);
+      const h = (entity.properties?.height as number) ?? 64;
+      return { width: w, height: h };
+    }
+    case "QueueItem":
+    case "QueueElement": {
+      const rawLabel = String(entity.value ?? entity.label ?? "");
+      const qState = String(
+        entity.properties?.queueState || entity.state || "",
+      ).toUpperCase();
+      const suffixLen =
+        qState === "STALE" || entity.properties?.isStale === true
+          ? 8
+          : qState === "NEW"
+          ? 6
+          : qState === "PROCESSED" || qState === "DONE"
+          ? 2
+          : 0;
+      const lines = rawLabel ? rawLabel.split("\n") : [""];
+      const maxChars = Math.max(...lines.map((l) => l.length), 0) + suffixLen;
+      const estW = Math.ceil(maxChars * (16 * 0.62)) + 36;
+      const estH = Math.ceil(Math.max(1, lines.length) * (16 * 1.35)) + 28;
+      const w = Math.max((entity.properties?.width as number) ?? 70, estW);
+      const h = Math.max((entity.properties?.height as number) ?? 38, estH);
       return { width: w, height: h };
     }
     case "LinkedListNode": {
@@ -68,10 +181,8 @@ export function measureEntityBounds(entity: SemanticEntity): EntityVisualBounds 
       return { width: 130, height: 70 };
     }
     default: {
-      return {
-        width: (entity.properties?.width as number) || 64,
-        height: (entity.properties?.height as number) || 64,
-      };
+      const b = deriveEntityBounds(entity);
+      return { width: b.width, height: b.height };
     }
   }
 }
@@ -118,6 +229,8 @@ export interface TreeLayoutResult {
 export interface GraphNodeInput {
   id: string;
   label: string;
+  width?: number;
+  height?: number;
 }
 
 /** Input representation for an edge in a graph layout */
@@ -559,26 +672,30 @@ export function computeGraphLayout(
     }
   }
 
-  // If there are unvisited nodes, use undirected neighbors to connect them
-  for (const node of nodes) {
-    if (!visited.has(node.id)) {
-      const uNeighbors = undirectedAdj.get(node.id) || [];
-      const visitedNeighbor = uNeighbors.find((nbr) => visited.has(nbr));
-      if (visitedNeighbor) {
-        const neighborLevel = levels.get(visitedNeighbor)!;
-        levels.set(node.id, neighborLevel + 1);
-        visited.add(node.id);
-        queue.push(node.id);
-        while (queue.length > 0) {
-          const c = queue.shift()!;
-          const cLvl = levels.get(c)!;
-          for (const nxt of undirectedAdj.get(c) || []) {
-            if (!visited.has(nxt)) {
-              visited.add(nxt);
-              levels.set(nxt, cLvl + 1);
-              queue.push(nxt);
-            }
-          }
+  // Expand through undirected neighbors of visited nodes before falling back to disconnected components,
+  // preventing undirected or reverse-edge graphs from collapsing into 1-node vertical rows.
+  let expandedUndirected = true;
+  while (expandedUndirected) {
+    expandedUndirected = false;
+    for (const vId of Array.from(visited)) {
+      const vLvl = levels.get(vId) ?? 0;
+      for (const nxt of undirectedAdj.get(vId) || []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          levels.set(nxt, vLvl + 1);
+          queue.push(nxt);
+          expandedUndirected = true;
+        }
+      }
+    }
+    while (queue.length > 0) {
+      const c = queue.shift()!;
+      const cLvl = levels.get(c)!;
+      for (const nxt of undirectedAdj.get(c) || []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          levels.set(nxt, cLvl + 1);
+          queue.push(nxt);
         }
       }
     }
@@ -606,70 +723,206 @@ export function computeGraphLayout(
 
   const sortedLevels = Array.from(levelMap.keys()).sort((a, b) => a - b);
 
-  // 4. Crossing Minimization (Barycenter Heuristic)
-  // Forward pass (level 1 to max)
-  for (let idx = 1; idx < sortedLevels.length; idx++) {
-    const prevLvl = sortedLevels[idx - 1];
-    const currLvl = sortedLevels[idx];
-    const prevNodes = levelMap.get(prevLvl)!;
-    const currNodes = levelMap.get(currLvl)!;
+  // 4. Crossing Minimization (Multi-Pass Barycenter Heuristic)
+  for (let sweep = 0; sweep < 4; sweep++) {
+    // Forward pass (level 1 to max)
+    for (let idx = 1; idx < sortedLevels.length; idx++) {
+      const prevLvl = sortedLevels[idx - 1];
+      const currLvl = sortedLevels[idx];
+      const prevNodes = levelMap.get(prevLvl)!;
+      const currNodes = levelMap.get(currLvl)!;
 
-    const prevPosMap = new Map<string, number>();
-    prevNodes.forEach((id, pos) => prevPosMap.set(id, pos));
+      const prevPosMap = new Map<string, number>();
+      prevNodes.forEach((id, pos) => prevPosMap.set(id, pos));
 
-    const barycenters = new Map<string, number>();
-    for (const u of currNodes) {
-      const nbrs = (undirectedAdj.get(u) || []).filter((v) => prevPosMap.has(v));
-      if (nbrs.length > 0) {
-        const avg =
-          nbrs.reduce((sum, v) => sum + prevPosMap.get(v)!, 0) / nbrs.length;
-        barycenters.set(u, avg);
-      } else {
-        barycenters.set(u, currNodes.indexOf(u));
+      const barycenters = new Map<string, number>();
+      for (const u of currNodes) {
+        const nbrs = (undirectedAdj.get(u) || []).filter((v) => prevPosMap.has(v));
+        if (nbrs.length > 0) {
+          const avg =
+            nbrs.reduce((sum, v) => sum + prevPosMap.get(v)!, 0) / nbrs.length;
+          barycenters.set(u, avg);
+        } else {
+          barycenters.set(u, currNodes.indexOf(u));
+        }
+      }
+
+      currNodes.sort((a, b) => barycenters.get(a)! - barycenters.get(b)!);
+    }
+
+    // Backward pass (max - 1 down to 0)
+    for (let idx = sortedLevels.length - 2; idx >= 0; idx--) {
+      const nextLvl = sortedLevels[idx + 1];
+      const currLvl = sortedLevels[idx];
+      const nextNodes = levelMap.get(nextLvl)!;
+      const currNodes = levelMap.get(currLvl)!;
+
+      const nextPosMap = new Map<string, number>();
+      nextNodes.forEach((id, pos) => nextPosMap.set(id, pos));
+
+      const barycenters = new Map<string, number>();
+      for (const u of currNodes) {
+        const nbrs = (undirectedAdj.get(u) || []).filter((v) => nextPosMap.has(v));
+        if (nbrs.length > 0) {
+          const avg =
+            nbrs.reduce((sum, v) => sum + nextPosMap.get(v)!, 0) / nbrs.length;
+          barycenters.set(u, avg);
+        } else {
+          barycenters.set(u, currNodes.indexOf(u));
+        }
+      }
+
+      currNodes.sort((a, b) => barycenters.get(a)! - barycenters.get(b)!);
+    }
+  }
+
+  // Build per-node actual dimensions (defaults to nodeDiameter x nodeDiameter when omitted)
+  const nodeSizeMap = new Map<string, { width: number; height: number }>();
+  for (const node of nodes) {
+    nodeSizeMap.set(node.id, {
+      width: Math.max(nodeDiameter, node.width ?? nodeDiameter),
+      height: Math.max(nodeDiameter, node.height ?? nodeDiameter),
+    });
+  }
+
+  // 5. Compute 2D Coordinates with Dimension-Aware Spacing
+  // Horizontal edge-to-edge gap between nodes in the same level:
+  // For compact 60px nodes: horizontalGap >= 180px (240px center-to-center) for edge labels.
+  // For wider cards: edge-to-edge gap >= 72px (or >= 120px when labeled edges exist).
+  const hasLabeledEdges = edges.some((e) => Boolean(e.label && e.label.trim()));
+  const baseCircularGap = Math.max(180, 240 - Math.min(n, 10) * 6);
+  const maxCardW = Math.max(
+    nodeDiameter,
+    ...Array.from(nodeSizeMap.values()).map((d) => d.width),
+  );
+  const horizontalGap =
+    maxCardW <= 90
+      ? baseCircularGap
+      : Math.max(72, hasLabeledEdges ? 110 : 72);
+  // Vertical gap between levels (edge-to-edge)
+  const verticalGap = maxCardW <= 90 ? 140 : 108;
+
+  // Detect single-chain cyclic loops (e.g. 8-16 stage cycles like circulation, water cycle, state loops)
+  // that would otherwise collapse into an overly tall 1D vertical strip forcing 20-30% zoom.
+  let hasCycle = false;
+  const colorMap = new Map<string, 0 | 1 | 2>();
+  for (const node of nodes) colorMap.set(node.id, 0);
+  const checkCycleDfs = (u: string): void => {
+    colorMap.set(u, 1);
+    for (const v of adj.get(u) || []) {
+      const c = colorMap.get(v) ?? 0;
+      if (c === 1) hasCycle = true;
+      else if (c === 0) checkCycleDfs(v);
+    }
+    colorMap.set(u, 2);
+  };
+  for (const node of nodes) {
+    if (colorMap.get(node.id) === 0) checkCycleDfs(node.id);
+  }
+
+  const isNarrowCyclicChain =
+    hasCycle &&
+    nodes.length >= 5 &&
+    sortedLevels.length >= 5 &&
+    nodes.length / sortedLevels.length <= 1.65;
+
+  if (isNarrowCyclicChain) {
+    const isolated = nodes.filter(
+      (nd) => (inDegree.get(nd.id) ?? 0) === 0 && (outDegree.get(nd.id) ?? 0) === 0,
+    );
+    const cycleNodes = nodes.filter((nd) => !isolated.includes(nd));
+    const ordered: GraphNodeInput[] = [];
+    const seen = new Set<string>();
+    const nodeLookup = new Map(cycleNodes.map((nd) => [nd.id, nd]));
+    const walk = (id: string) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const item = nodeLookup.get(id);
+      if (item) ordered.push(item);
+      for (const nxt of adj.get(id) || []) {
+        if (nodeLookup.has(nxt) && !seen.has(nxt)) walk(nxt);
+      }
+    };
+    if (cycleNodes.length > 0) {
+      walk(startNodeId && nodeLookup.has(startNodeId) ? startNodeId : cycleNodes[0].id);
+      for (const nd of cycleNodes) {
+        if (!seen.has(nd.id)) walk(nd.id);
       }
     }
 
-    currNodes.sort((a, b) => barycenters.get(a)! - barycenters.get(b)!);
-  }
+    const estimateNodeSpan = (nd: GraphNodeInput): number => {
+      const raw = String(nd.label || nd.id).trim();
+      const wrapped =
+        !raw.includes("\n") && raw.length > 16
+          ? raw.replace(
+              /^(.{8,18}?(?:\s+|\/))(.+)$/,
+              (_, a, b) => `${a.trimEnd()}\n${b.trimStart()}`,
+            )
+          : raw;
+      const lines = wrapped.split("\n");
+      const maxCh = Math.max(...lines.map((l) => l.length), 1);
+      const estW = Math.ceil(maxCh * (15 * 0.62)) + 28;
+      const estH = Math.ceil(lines.length * (15 * 1.35)) + 24;
+      return Math.max(nodeDiameter, estW, estH);
+    };
 
-  // Backward pass (max - 1 down to 0)
-  for (let idx = sortedLevels.length - 2; idx >= 0; idx--) {
-    const nextLvl = sortedLevels[idx + 1];
-    const currLvl = sortedLevels[idx];
-    const nextNodes = levelMap.get(nextLvl)!;
-    const currNodes = levelMap.get(currLvl)!;
+    const nodeSpans = ordered.map(estimateNodeSpan);
+    const maxNodeSpan = Math.max(...nodeSpans, nodeDiameter);
+    const totalCircumference = nodeSpans.reduce((s, d) => s + d + 54, 0);
+    const rx = Math.max(280, Math.round((totalCircumference / (2 * Math.PI)) * 1.15));
+    const ry = Math.max(220, Math.round(rx * 0.74));
+    const cx = origin.x + rx + Math.round(maxNodeSpan / 2);
+    const cy = origin.y + ry + 50;
 
-    const nextPosMap = new Map<string, number>();
-    nextNodes.forEach((id, pos) => nextPosMap.set(id, pos));
+    ordered.forEach((nd, i) => {
+      const theta = (2 * Math.PI * i) / ordered.length - Math.PI / 2;
+      const d = nodeSpans[i];
+      positions.set(nd.id, {
+        x: Math.round(cx + rx * Math.cos(theta) - d / 2),
+        y: Math.round(cy + ry * Math.sin(theta) - d / 2),
+      });
+    });
 
-    const barycenters = new Map<string, number>();
-    for (const u of currNodes) {
-      const nbrs = (undirectedAdj.get(u) || []).filter((v) => nextPosMap.has(v));
-      if (nbrs.length > 0) {
-        const avg =
-          nbrs.reduce((sum, v) => sum + nextPosMap.get(v)!, 0) / nbrs.length;
-        barycenters.set(u, avg);
-      } else {
-        barycenters.set(u, currNodes.indexOf(u));
-      }
+    let isoY = origin.y;
+    for (const nd of isolated) {
+      positions.set(nd.id, {
+        x: Math.round(cx + rx + maxNodeSpan + 70),
+        y: isoY,
+      });
+      isoY += 90;
     }
 
-    currNodes.sort((a, b) => barycenters.get(a)! - barycenters.get(b)!);
+    const allX = Array.from(positions.values()).map((p) => p.x);
+    const allY = Array.from(positions.values()).map((p) => p.y);
+    return {
+      positions,
+      bounds: {
+        x: Math.min(...allX),
+        y: Math.min(...allY),
+        width: Math.max(...allX) - Math.min(...allX) + maxNodeSpan,
+        height: Math.max(...allY) - Math.min(...allY) + maxNodeSpan,
+      },
+    };
   }
-
-  // 5. Compute 2D Coordinates with Generous Spacing
-  // Horizontal gap between nodes in the same level:
-  // Must be >= 180px so horizontal edges (e.g. B---1---C) have ample room for weights
-  const horizontalGap = Math.max(180, 240 - Math.min(n, 10) * 6);
-  // Vertical gap between levels:
-  // Must be >= 140px so diagonal corridors are clear and comfortable
-  const verticalGap = 140;
 
   let maxLevelWidth = 0;
+  const levelWidthMap = new Map<number, number>();
+  const levelMaxHeightMap = new Map<number, number>();
   for (const lvl of sortedLevels) {
-    const count = levelMap.get(lvl)!.length;
-    const width = count * nodeDiameter + Math.max(0, count - 1) * horizontalGap;
-    maxLevelWidth = Math.max(maxLevelWidth, width);
+    const lvlNodes = levelMap.get(lvl)!;
+    let wSum = 0;
+    let maxH: number = nodeDiameter;
+    for (let i = 0; i < lvlNodes.length; i++) {
+      const dim = nodeSizeMap.get(lvlNodes[i]) ?? {
+        width: nodeDiameter,
+        height: nodeDiameter,
+      };
+      wSum += dim.width + (i > 0 ? horizontalGap : 0);
+      maxH = Math.max(maxH, dim.height);
+    }
+    levelWidthMap.set(lvl, wSum);
+    levelMaxHeightMap.set(lvl, maxH);
+    maxLevelWidth = Math.max(maxLevelWidth, wSum);
   }
 
   const centerX = origin.x + maxLevelWidth / 2;
@@ -677,80 +930,128 @@ export function computeGraphLayout(
   let currentY = origin.y;
   for (const lvl of sortedLevels) {
     const lvlNodes = levelMap.get(lvl)!;
-    const count = lvlNodes.length;
-    const lvlWidth =
-      count * nodeDiameter + Math.max(0, count - 1) * horizontalGap;
-    let currentX = centerX - lvlWidth / 2;
+    const lvlWidth = levelWidthMap.get(lvl) ?? nodeDiameter;
+    const lvlMaxH = levelMaxHeightMap.get(lvl) ?? nodeDiameter;
+    let currentX = Math.max(origin.x, centerX - lvlWidth / 2);
 
     for (const nodeId of lvlNodes) {
-      positions.set(nodeId, { x: currentX, y: currentY });
-      currentX += nodeDiameter + horizontalGap;
+      const dim = nodeSizeMap.get(nodeId) ?? {
+        width: nodeDiameter,
+        height: nodeDiameter,
+      };
+      const nodeY = currentY + Math.round((lvlMaxH - dim.height) / 2);
+      positions.set(nodeId, { x: Math.round(currentX), y: Math.round(nodeY) });
+      currentX += dim.width + horizontalGap;
     }
 
-    currentY += nodeDiameter + verticalGap;
+    currentY += lvlMaxH + verticalGap;
   }
 
-  // 6. Deterministic Collision Detection & Force Relaxation Pass
-  const minDistance = nodeDiameter + 40; // 100px center-to-center minimum
-  const idealEdgeLength = 190;
+  // 6. Dimension-Aware Collision Detection & Force Relaxation Pass
+  const idealEdgeLength = maxCardW <= 90 ? 215 : Math.max(210, maxCardW + 60);
   const edgeSpringK = 0.035;
-  const posArray = Array.from(positions.entries()).map(([id, p]) => ({
-    id,
-    x: p.x,
-    y: p.y,
-  }));
+  const posArray = Array.from(positions.entries()).map(([id, p]) => {
+    const dim = nodeSizeMap.get(id) ?? {
+      width: nodeDiameter,
+      height: nodeDiameter,
+    };
+    return {
+      id,
+      x: p.x,
+      y: p.y,
+      width: dim.width,
+      height: dim.height,
+    };
+  });
 
-  for (let iter = 0; iter < 20; iter++) {
+  for (let iter = 0; iter < 24; iter++) {
     let moved = false;
 
-    // Node-Node Repulsion / Overlap Prevention
+    // Node-Node Repulsion / Overlap Prevention using actual per-pair AABB clearance
     for (let i = 0; i < posArray.length; i++) {
       for (let j = i + 1; j < posArray.length; j++) {
         const pA = posArray[i];
         const pB = posArray[j];
-        const dx = pB.x - pA.x;
-        const dy = pB.y - pA.y;
-        const dist = Math.hypot(dx, dy);
+        const cxA = pA.x + pA.width / 2;
+        const cyA = pA.y + pA.height / 2;
+        const cxB = pB.x + pB.width / 2;
+        const cyB = pB.y + pB.height / 2;
+        const dx = cxB - cxA;
+        const dy = cyB - cyA;
 
-        if (dist < minDistance && dist > 0.001) {
-          const overlap = (minDistance - dist) / 2;
-          // If nodes are at approximately the same level, resolve purely along X to preserve horizontal tier alignment
-          if (Math.abs(dy) < 5) {
+        const minPad = 40;
+        const reqX = (pA.width + pB.width) / 2 + minPad;
+        const reqY = (pA.height + pB.height) / 2 + minPad;
+        const centerDist = Math.hypot(dx, dy);
+        const minCircleDist =
+          (Math.max(pA.width, pA.height) + Math.max(pB.width, pB.height)) / 2 +
+          minPad;
+
+        if (Math.abs(dx) < reqX && Math.abs(dy) < reqY) {
+          // True AABB overlap or insufficient clearance
+          const penX = reqX - Math.abs(dx);
+          const penY = reqY - Math.abs(dy);
+          // If nodes are at approximately the same vertical level, resolve purely along X
+          if (Math.abs(dy) < 12 || penX <= penY) {
             const dirX = dx >= 0 ? 1 : -1;
-            pA.x -= dirX * overlap;
-            pB.x += dirX * overlap;
+            const shift = penX / 2;
+            pA.x -= dirX * shift;
+            pB.x += dirX * shift;
           } else {
-            const nx = dx / dist;
-            const ny = dy / dist;
-            pA.x -= nx * overlap;
-            pA.y -= ny * overlap;
-            pB.x += nx * overlap;
-            pB.y += ny * overlap;
+            const dirY = dy >= 0 ? 1 : -1;
+            const shift = penY / 2;
+            pA.y -= dirY * shift;
+            pB.y += dirY * shift;
           }
           moved = true;
-        } else if (dist <= 0.001) {
-          pB.x += minDistance / 2;
-          pA.x -= minDistance / 2;
+        } else if (
+          pA.width <= 90 &&
+          pB.width <= 90 &&
+          centerDist < minCircleDist &&
+          centerDist > 0.001
+        ) {
+          const overlap = (minCircleDist - centerDist) / 2;
+          const nx = dx / centerDist;
+          const ny = dy / centerDist;
+          pA.x -= nx * overlap;
+          pA.y -= ny * overlap;
+          pB.x += nx * overlap;
+          pB.y += ny * overlap;
           moved = true;
         }
       }
     }
 
-    // Edge Spring Attraction: Pull connected nodes towards ideal distance horizontally while preserving level tiers
+    // Edge Spring Attraction: Pull overly distant connected nodes toward ideal length
+    // while strictly NEVER pulling nodes closer than their non-overlapping clearance!
     for (const [srcId, targets] of adj.entries()) {
       const pSrc = posArray.find((p) => p.id === srcId);
       if (!pSrc) continue;
       for (const tgtId of targets) {
         const pTgt = posArray.find((p) => p.id === tgtId);
         if (!pTgt) continue;
-        const dx = pTgt.x - pSrc.x;
-        const dy = pTgt.y - pSrc.y;
+        const cxS = pSrc.x + pSrc.width / 2;
+        const cyS = pSrc.y + pSrc.height / 2;
+        const cxT = pTgt.x + pTgt.width / 2;
+        const cyT = pTgt.y + pTgt.height / 2;
+        const dx = cxT - cxS;
+        const dy = cyT - cyS;
         const dist = Math.hypot(dx, dy);
-        const isSameLevel = Math.abs(pTgt.y - pSrc.y) < 5;
-        const targetLen = isSameLevel ? 220 : idealEdgeLength;
+        const isSameLevel = Math.abs(cyT - cyS) < 12;
+        const minSafeX =
+          (pSrc.width + pTgt.width) / 2 +
+          (maxCardW <= 90 ? 185 : isSameLevel ? 72 : 48);
+        const targetLen = isSameLevel
+          ? Math.max(220, minSafeX)
+          : Math.max(idealEdgeLength, minSafeX);
         if (dist > 0.001) {
           const force = (dist - targetLen) * edgeSpringK;
-          if (isSameLevel && dist <= 200 && force < 0) {
+          if (force < 0) {
+            // Never push nodes closer together via edge spring attraction
+            continue;
+          }
+          // Only pull horizontally if doing so keeps horizontal separation safe
+          if (isSameLevel && Math.abs(dx) - Math.abs((dx / dist) * force * 2) < minSafeX) {
             continue;
           }
           const fx = (dx / dist) * force;
@@ -764,17 +1065,44 @@ export function computeGraphLayout(
     if (!moved) break;
   }
 
+  // Final strict AABB separation guarantee for all graph nodes
+  const finalBoxes: CollisionBox[] = posArray.map((item) => ({
+    id: item.id,
+    x: Math.round(item.x),
+    y: Math.round(item.y),
+    width: item.width,
+    height: item.height,
+    fixed: false,
+    priority: 5,
+  }));
+  const resolvedGraphBoxes = resolveLayoutCollisions(finalBoxes, 28);
+  for (const item of posArray) {
+    const rp = resolvedGraphBoxes.get(item.id);
+    if (rp) {
+      item.x = rp.x;
+      item.y = rp.y;
+    }
+  }
+
+  // Normalize so minX/minY stay at or right of origin
+  const rawMinX = Math.min(...posArray.map((p) => p.x));
+  const rawMinY = Math.min(...posArray.map((p) => p.y));
+  const shiftOriginX = rawMinX < origin.x ? origin.x - rawMinX : 0;
+  const shiftOriginY = rawMinY < origin.y ? origin.y - rawMinY : 0;
+
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
 
   for (const item of posArray) {
-    positions.set(item.id, { x: Math.round(item.x), y: Math.round(item.y) });
-    minX = Math.min(minX, item.x);
-    maxX = Math.max(maxX, item.x + nodeDiameter);
-    minY = Math.min(minY, item.y);
-    maxY = Math.max(maxY, item.y + nodeDiameter);
+    const finalX = Math.round(item.x + shiftOriginX);
+    const finalY = Math.round(item.y + shiftOriginY);
+    positions.set(item.id, { x: finalX, y: finalY });
+    minX = Math.min(minX, finalX);
+    maxX = Math.max(maxX, finalX + item.width);
+    minY = Math.min(minY, finalY);
+    maxY = Math.max(maxY, finalY + item.height);
   }
 
   return {
@@ -1211,16 +1539,303 @@ export function computeStepVerticalLayout(
   };
 }
 
+export interface CanvasViewportConstraints {
+  viewportWidth: number;
+  viewportHeight: number;
+  topInset?: number;
+  bottomInset?: number;
+  leftInset?: number;
+  rightInset?: number;
+}
+
+export interface UsableCanvasRegion {
+  origin: LayoutPoint;
+  usableWidth: number;
+  usableHeight: number;
+  aspectRatio: number;
+}
+
+/**
+ * Computes the usable free-space canvas rectangle inside active chrome constraints.
+ */
+export function resolveUsableCanvasRegion(
+  viewport?: CanvasViewportConstraints,
+  fallbackOrigin: LayoutPoint = { x: 100, y: 100 },
+): UsableCanvasRegion {
+  if (!viewport || !viewport.viewportWidth || !viewport.viewportHeight) {
+    return {
+      origin: fallbackOrigin,
+      usableWidth: 1120,
+      usableHeight: 620,
+      aspectRatio: 1120 / 620,
+    };
+  }
+  const topInset = viewport.topInset ?? 148;
+  const bottomInset = viewport.bottomInset ?? 220;
+  const leftInset = viewport.leftInset ?? 96;
+  const rightInset = viewport.rightInset ?? 24;
+
+  const usableWidth = Math.max(460, viewport.viewportWidth - leftInset - rightInset);
+  const usableHeight = Math.max(300, viewport.viewportHeight - topInset - bottomInset);
+  return {
+    origin: {
+      x: Math.round(leftInset + 24),
+      y: Math.round(topInset + 20),
+    },
+    usableWidth,
+    usableHeight,
+    aspectRatio: usableWidth / usableHeight,
+  };
+}
+
 /**
  * Universal layout computation for any canonical SceneGraph.
  * Dynamically identifies structure (Tree, Array, Graph, Linked List, Stack, or Generic Concept)
  * and computes deterministic positions with layout stability across transformations.
  */
+const SCENE_LAYOUT_CACHE_MAX = 64;
+const sceneLayoutCache = new Map<
+  string,
+  { positions: Map<string, LayoutPoint>; bounds: LayoutBounds }
+>();
+
+function buildSceneLayoutFingerprint(
+  graph: SceneGraph,
+  origin: LayoutPoint,
+  viewport?: CanvasViewportConstraints,
+): string {
+  const ents = Array.from(graph.entities.values())
+    .filter((e) => !e.properties?.isAliasOf)
+    .map((e) => [
+      e.id,
+      e.primitiveType,
+      e.semanticRole || "",
+      e.label || "",
+      Array.isArray(e.properties?.rows) ? e.properties.rows.length : 0,
+      Array.isArray(e.properties?.elements) ? e.properties.elements.length : 0,
+      e.properties?.relativeTo || "",
+      e.properties?.placement || "",
+    ])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const rels = Array.from(graph.relationships.values())
+    .map((r) => `${r.id}:${r.sourceEntityId}->${r.targetEntityId}:${r.type || ""}`)
+    .sort();
+  return JSON.stringify({
+    o: origin,
+    v: viewport ? [viewport.viewportWidth, viewport.viewportHeight, viewport.rightInset || 0] : null,
+    isPrimary: Boolean(graph.metadata?._isPrimarySubGraph),
+    ents,
+    rels,
+  });
+}
+
 export function computeSceneGraphLayout(
   graph: SceneGraph,
   origin: LayoutPoint = { x: 100, y: 100 },
   previousLayout?: Map<string, LayoutPoint>,
+  viewport?: CanvasViewportConstraints,
 ): { positions: Map<string, LayoutPoint>; bounds: LayoutBounds } {
+  const shouldCache =
+    !previousLayout &&
+    !graph.metadata?._isPrimarySubGraph &&
+    graph.entities.size > 0 &&
+    graph.entities.size <= 80;
+
+  if (shouldCache) {
+    const key = buildSceneLayoutFingerprint(graph, origin, viewport);
+    const hit = sceneLayoutCache.get(key);
+    if (hit) {
+      const clonedPositions = new Map<string, LayoutPoint>();
+      for (const [k, v] of hit.positions.entries()) {
+        clonedPositions.set(k, { x: v.x, y: v.y });
+      }
+      return { positions: clonedPositions, bounds: { ...hit.bounds } };
+    }
+    const computed = _computeSceneGraphLayoutUncached(graph, origin, previousLayout, viewport);
+    if (sceneLayoutCache.size >= SCENE_LAYOUT_CACHE_MAX) {
+      const oldestKey = sceneLayoutCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        sceneLayoutCache.delete(oldestKey);
+      }
+    }
+    const storedPositions = new Map<string, LayoutPoint>();
+    for (const [k, v] of computed.positions.entries()) {
+      storedPositions.set(k, { x: v.x, y: v.y });
+    }
+    sceneLayoutCache.set(key, {
+      positions: storedPositions,
+      bounds: { ...computed.bounds },
+    });
+    return computed;
+  }
+
+  return _computeSceneGraphLayoutUncached(graph, origin, previousLayout, viewport);
+}
+
+function applyRelativePlacements(
+  entityList: SemanticEntity[],
+  positions: Map<string, LayoutPoint>,
+  gap = 40,
+): void {
+  const resolveAnchorBounds = (refId: string): LayoutBounds | null => {
+    const exact = entityList.find((e) => e.id === refId && positions.has(e.id));
+    if (exact) {
+      return deriveEntityBounds(exact, positions.get(exact.id)!);
+    }
+    const compoundMatches = entityList.filter(
+      (e) =>
+        positions.has(e.id) &&
+        (e.id.startsWith(`${refId}-`) || e.properties?.groupId === refId),
+    );
+    if (compoundMatches.length > 0) {
+      return computeSceneBounds(
+        compoundMatches.map((m) => deriveEntityBounds(m, positions.get(m.id)!)),
+      );
+    }
+    return null;
+  };
+
+  // Run 2 passes so chained relativeTo references (e.g. A -> B -> C) resolve cleanly
+  for (let pass = 0; pass < 2; pass++) {
+    for (const entity of entityList) {
+      const relTargetId =
+        typeof entity.properties?.relativeTo === "string"
+          ? entity.properties.relativeTo
+          : undefined;
+      if (!relTargetId || relTargetId === entity.id) continue;
+      if (entity.primitiveType === "Pointer") continue;
+
+      const anchorBounds = resolveAnchorBounds(relTargetId);
+      if (!anchorBounds) continue;
+
+      const selfBounds = deriveEntityBounds(entity);
+      const placement = String(entity.properties?.placement || "right_of").toLowerCase();
+
+      if (placement === "right_of") {
+        positions.set(entity.id, {
+          x: anchorBounds.x + anchorBounds.width + gap,
+          y: anchorBounds.y,
+        });
+      } else if (placement === "left_of") {
+        positions.set(entity.id, {
+          x: anchorBounds.x - selfBounds.width - gap,
+          y: anchorBounds.y,
+        });
+      } else if (placement === "below") {
+        positions.set(entity.id, {
+          x: anchorBounds.x,
+          y: anchorBounds.y + anchorBounds.height + gap,
+        });
+      } else if (placement === "above") {
+        positions.set(entity.id, {
+          x: anchorBounds.x,
+          y: anchorBounds.y - selfBounds.height - gap,
+        });
+      } else if (placement === "inside") {
+        positions.set(entity.id, {
+          x: anchorBounds.x + 24,
+          y: anchorBounds.y + 36,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Shared collision-free pointer placement helper for arrays, linked lists, and hybrid trees.
+ * Honors explicit `placement` ("above" | "below") first, enforces border clearance,
+ * and staggers colliding adjacent pointers vertically so badges never overlap.
+ */
+function positionPointerEntities(
+  entityList: SemanticEntity[],
+  positions: Map<string, LayoutPoint>,
+  graph: SceneGraph,
+  targetW: number,
+  targetH: number,
+  belowRegex: RegExp = /^(high|right|j|tail|pivot)/i,
+): void {
+  const placedPointerBounds: LayoutBounds[] = [];
+  const ptrW = 72;
+  const ptrH = 34;
+  const clearanceY = 24;
+
+  for (const entity of entityList) {
+    if (positions.has(entity.id)) continue;
+
+    const isPointer =
+      entity.semanticRole === "pointer" ||
+      /^ptr-/i.test(entity.id) ||
+      entity.primitiveType === "Pointer" ||
+      /^(low|high|mid|left|right|i|j|k|head|tail|pivot|curr|prev|p|q)$/i.test(
+        entity.label || "",
+      );
+    if (!isPointer) continue;
+
+    let targetId: string | undefined =
+      (entity.properties?.targetId as string) ||
+      (entity.properties?.target as string) ||
+      (entity.properties?.pointingTo as string);
+
+    if (!targetId) {
+      for (const rel of graph.relationships.values()) {
+        if (rel.sourceEntityId === entity.id && positions.has(rel.targetEntityId)) {
+          targetId = rel.targetEntityId;
+          break;
+        }
+      }
+    }
+
+    if (!targetId || !positions.has(targetId)) continue;
+
+    const targetPos = positions.get(targetId)!;
+    const explicitPlacement = String(entity.properties?.placement || "").toLowerCase();
+    const label = (entity.label || entity.id).toLowerCase();
+    const placeBelow =
+      explicitPlacement === "below"
+        ? true
+        : explicitPlacement === "above"
+        ? false
+        : belowRegex.test(label);
+
+    const candX = Math.max(20, targetPos.x + (targetW - ptrW) / 2);
+    let candY = placeBelow
+      ? targetPos.y + targetH + clearanceY
+      : targetPos.y - ptrH - clearanceY;
+
+    // Stagger vertically outward if overlapping any sibling pointer badge
+    let attempts = 0;
+    while (
+      attempts < 6 &&
+      placedPointerBounds.some((other) =>
+        checkAABBCollision(
+          { x: candX, y: candY, width: ptrW, height: ptrH },
+          other,
+          10,
+        ),
+      )
+    ) {
+      candY += placeBelow ? ptrH + 12 : -(ptrH + 12);
+      attempts++;
+    }
+    if (candY < 20) {
+      candY = targetPos.y + targetH + clearanceY + attempts * (ptrH + 12);
+    }
+
+    positions.set(entity.id, { x: candX, y: candY });
+    placedPointerBounds.push({ x: candX, y: candY, width: ptrW, height: ptrH });
+  }
+}
+
+function _computeSceneGraphLayoutUncached(
+  graph: SceneGraph,
+  origin: LayoutPoint = { x: 100, y: 100 },
+  previousLayout?: Map<string, LayoutPoint>,
+  viewport?: CanvasViewportConstraints,
+): { positions: Map<string, LayoutPoint>; bounds: LayoutBounds } {
+  const usableRegion = resolveUsableCanvasRegion(viewport, origin);
+  const effectiveOrigin: LayoutPoint = viewport ? usableRegion.origin : origin;
+  origin = effectiveOrigin;
+
   const positions = new Map<string, LayoutPoint>();
   const entityList = Array.from(graph.entities.values()).filter(
     (e) => !e.properties?.isAliasOf,
@@ -1243,17 +1858,37 @@ export function computeSceneGraphLayout(
   // =========================================================================
   const isPrimarySubGraph = Boolean(graph.metadata?._isPrimarySubGraph);
 
+  const isLegendOrSummaryEntity = (e: SemanticEntity): boolean => {
+    const role = (e.semanticRole || "").toLowerCase();
+    const idAndLabel = `${e.id} ${e.label || ""}`.toLowerCase();
+    return (
+      role === "legend" ||
+      role === "summary" ||
+      role === "complexity" ||
+      /^(?:legend|key|complexity|summary)[-_]?/i.test(e.id) ||
+      /\b(?:legend|color key)\b/i.test(idAndLabel)
+    );
+  };
+
   const isSupportingEntity = (e: SemanticEntity): boolean => {
     return (
       e.primitiveType === "Table" ||
       e.semanticRole === "table" ||
+      e.primitiveType === "QueueItem" ||
+      e.primitiveType === "QueueElement" ||
       e.primitiveType === "Metrics" ||
       e.properties?.isSupporting === true ||
-      /^table[-_]|dist[-_]table|freq[-_]table|state[-_]table/i.test(e.id)
+      isLegendOrSummaryEntity(e) ||
+      /^table[-_]|dist[-_]table|freq[-_]table|state[-_]table|[-_]queue$/i.test(
+        e.id,
+      )
     );
   };
 
   const isTemporaryOrAnnotation = (e: SemanticEntity): boolean => {
+    if (isLegendOrSummaryEntity(e)) {
+      return false;
+    }
     return (
       e.primitiveType === "Annotation" ||
       e.primitiveType === "Callout" ||
@@ -1292,9 +1927,37 @@ export function computeSceneGraphLayout(
         primaryRelMap.set(rId, rel);
       }
     }
+    const primaryHasGraph = compositionPrimaryEntities.some(
+      (e) => e.primitiveType === "GraphNode",
+    );
+    const primaryHasTree = compositionPrimaryEntities.some(
+      (e) => e.primitiveType === "TreeNode",
+    );
+    const strippedStrategy =
+      graph.metadata?.layoutStrategy === "tabular" ||
+      graph.metadata?.layoutStrategy === "table" ||
+      graph.metadata?.layoutStrategy === "memory"
+        ? primaryHasGraph
+          ? "graph"
+          : primaryHasTree
+          ? "tree"
+          : undefined
+        : graph.metadata?.layoutStrategy;
+
     const primaryGraph: SceneGraph = {
       ...graph,
-      metadata: { ...graph.metadata, _isPrimarySubGraph: true },
+      metadata: {
+        ...graph.metadata,
+        layoutStrategy: strippedStrategy,
+        conceptType: primaryHasGraph
+          ? "graph"
+          : primaryHasTree
+          ? "tree"
+          : graph.metadata?.conceptType === "tabular"
+          ? undefined
+          : graph.metadata?.conceptType,
+        _isPrimarySubGraph: true,
+      },
       entities: primaryEntityMap,
       relationships: primaryRelMap,
     };
@@ -1303,6 +1966,7 @@ export function computeSceneGraphLayout(
       primaryGraph,
       origin,
       previousLayout,
+      viewport,
     );
     for (const [id, pt] of primaryLayout.positions.entries()) {
       positions.set(id, pt);
@@ -1310,71 +1974,180 @@ export function computeSceneGraphLayout(
     const pBounds = primaryLayout.bounds;
 
     // 2. Supporting Region: Content-aware placement
-    let currentSuppX = pBounds.x + pBounds.width + 80;
-    let currentSuppY = pBounds.y;
+    // Group queue containers cleanly into horizontal strips while placing Tables & Legends without overlap
+    const suppStartX = pBounds.x + pBounds.width + 80;
+    const suppStartY = pBounds.y;
+    let currentSuppX = suppStartX;
+    let currentSuppY = suppStartY;
     let strategy = "SIDE_BY_SIDE";
 
-    // If placing side-by-side exceeds standard viewport width (1450px) or primary is very wide, stack below
-    if (currentSuppX > 1450 || pBounds.width > 900) {
+    const maxAllowedRightEdge = viewport
+      ? usableRegion.origin.x + usableRegion.usableWidth
+      : 1450;
+
+    // If placing side-by-side exceeds available viewport width or primary is very wide, stack below
+    if (currentSuppX > maxAllowedRightEdge - 220 || pBounds.width > maxAllowedRightEdge * 0.72) {
       strategy = "STACKED";
       currentSuppX = Math.max(origin.x, pBounds.x);
       currentSuppY = pBounds.y + pBounds.height + 64;
     }
 
+    const regionOriginX = currentSuppX;
+    const regionOriginY = currentSuppY;
     let maxSuppX = currentSuppX;
     let maxSuppY = currentSuppY;
 
+    // Group QueueItems by containerId so each queue renders horizontally left-to-right
+    const queueGroups = new Map<string, SemanticEntity[]>();
+    const standaloneSupporting: SemanticEntity[] = [];
     for (const suppEnt of supportingEntities) {
+      if (
+        suppEnt.primitiveType === "QueueItem" ||
+        suppEnt.primitiveType === "QueueElement"
+      ) {
+        const cId =
+          (suppEnt.properties?.containerId as string | undefined) || "queue";
+        const arr = queueGroups.get(cId) || [];
+        arr.push(suppEnt);
+        queueGroups.set(cId, arr);
+      } else {
+        standaloneSupporting.push(suppEnt);
+      }
+    }
+
+    // Place standalone tables/metrics first, then horizontal queues, then legends at bottom
+    const tablesAndMetrics = standaloneSupporting.filter(
+      (e) => !isLegendOrSummaryEntity(e),
+    );
+    const legendsAndSummaries = standaloneSupporting.filter(
+      isLegendOrSummaryEntity,
+    );
+
+    const placedSupportingBounds: LayoutBounds[] = [];
+    const overlapsExistingOrPrimary = (cand: LayoutBounds): boolean => {
+      if (
+        cand.x < pBounds.x + pBounds.width + 24 &&
+        cand.x + cand.width + 24 > pBounds.x &&
+        cand.y < pBounds.y + pBounds.height + 24 &&
+        cand.y + cand.height + 24 > pBounds.y
+      ) {
+        return true;
+      }
+      return placedSupportingBounds.some(
+        (other) =>
+          cand.x < other.x + other.width + 20 &&
+          cand.x + cand.width + 20 > other.x &&
+          cand.y < other.y + other.height + 20 &&
+          cand.y + cand.height + 20 > other.y,
+      );
+    };
+
+    for (const suppEnt of tablesAndMetrics) {
       const b = measureEntityBounds(suppEnt);
       const prev = previousLayout?.get(suppEnt.id);
-      const pos: LayoutPoint = prev ?? { x: currentSuppX, y: currentSuppY };
+      const canUsePrev =
+        Boolean(prev) &&
+        !overlapsExistingOrPrimary({
+          x: prev!.x,
+          y: prev!.y,
+          width: b.width,
+          height: b.height,
+        });
+      const pos: LayoutPoint = canUsePrev ? prev! : { x: currentSuppX, y: currentSuppY };
       positions.set(suppEnt.id, pos);
+      placedSupportingBounds.push({ x: pos.x, y: pos.y, width: b.width, height: b.height });
 
       maxSuppX = Math.max(maxSuppX, pos.x + b.width);
       maxSuppY = Math.max(maxSuppY, pos.y + b.height);
 
       if (strategy === "SIDE_BY_SIDE") {
-        currentSuppY += b.height + 32;
+        currentSuppY = Math.max(currentSuppY + b.height + 32, pos.y + b.height + 32);
       } else {
-        currentSuppX += b.width + 48;
+        currentSuppX = Math.max(currentSuppX + b.width + 48, pos.x + b.width + 48);
+      }
+    }
+
+    for (const [, qItems] of queueGroups.entries()) {
+      qItems.sort(
+        (a, b) =>
+          Number(a.properties?.index ?? 0) - Number(b.properties?.index ?? 0),
+      );
+      let qCursorX = strategy === "SIDE_BY_SIDE" ? regionOriginX : currentSuppX;
+      const qY = strategy === "SIDE_BY_SIDE" ? currentSuppY : regionOriginY;
+      let qMaxH = 0;
+      for (const item of qItems) {
+        const b = measureEntityBounds(item);
+        positions.set(item.id, { x: qCursorX, y: qY });
+        maxSuppX = Math.max(maxSuppX, qCursorX + b.width);
+        maxSuppY = Math.max(maxSuppY, qY + b.height);
+        qCursorX += b.width + 14;
+        qMaxH = Math.max(qMaxH, b.height);
+      }
+      if (strategy === "SIDE_BY_SIDE") {
+        currentSuppY += qMaxH + 36;
+      } else {
+        currentSuppX = qCursorX + 40;
+      }
+    }
+
+    for (const legEnt of legendsAndSummaries) {
+      const b = deriveEntityBounds(legEnt);
+      const pos: LayoutPoint = {
+        x: strategy === "SIDE_BY_SIDE" ? regionOriginX : currentSuppX,
+        y: strategy === "SIDE_BY_SIDE" ? currentSuppY : regionOriginY,
+      };
+      positions.set(legEnt.id, pos);
+      maxSuppX = Math.max(maxSuppX, pos.x + b.width);
+      maxSuppY = Math.max(maxSuppY, pos.y + b.height);
+      if (strategy === "SIDE_BY_SIDE") {
+        currentSuppY += b.height + 28;
+      } else {
+        currentSuppX += b.width + 36;
       }
     }
 
     console.info(
-      `[COGNORA][LAYOUT][COMPOSITION] primaryRegion=${JSON.stringify(pBounds)} supportingRegions=${JSON.stringify({ x: currentSuppX, y: currentSuppY, width: maxSuppX - currentSuppX, height: maxSuppY - currentSuppY })} strategy=${strategy}`,
+      `[COGNORA][LAYOUT][COMPOSITION] primaryRegion=${JSON.stringify(pBounds)} supportingRegions=${JSON.stringify({ x: regionOriginX, y: regionOriginY, width: Math.max(0, maxSuppX - regionOriginX), height: Math.max(0, maxSuppY - regionOriginY) })} strategy=${strategy}`,
     );
 
-    // 3. Collision Resolution Safety Net (AABB check against primary bounding box)
-    for (const suppEnt of supportingEntities) {
-      const pos = positions.get(suppEnt.id)!;
-      const b = measureEntityBounds(suppEnt);
-      const suppBox = {
-        x1: pos.x,
-        y1: pos.y,
-        x2: pos.x + b.width,
-        y2: pos.y + b.height,
-      };
-      const pBox = {
-        x1: pBounds.x,
-        y1: pBounds.y,
-        x2: pBounds.x + pBounds.width,
-        y2: pBounds.y + pBounds.height,
-      };
+    applyRelativePlacements(entityList, positions);
 
-      const overlaps = !(
-        suppBox.x2 < pBox.x1 ||
-        suppBox.x1 > pBox.x2 ||
-        suppBox.y2 < pBox.y1 ||
-        suppBox.y1 > pBox.y2
-      );
-      if (overlaps) {
-        const shiftX = pBox.x2 + 80 - suppBox.x1;
-        pos.x += shiftX;
-        positions.set(suppEnt.id, pos);
-        maxSuppX = Math.max(maxSuppX, pos.x + b.width);
-        console.info(
-          `[COGNORA][LAYOUT][COLLISION] componentA=primary componentB=${suppEnt.id} resolution=nudged_${shiftX}px`,
-        );
+    // 3. Collision Resolution Safety Net across BOTH primary bounding box AND sibling supporting entities
+    const suppCollisionBoxes: CollisionBox[] = [
+      {
+        id: "__primary_region_guard__",
+        x: pBounds.x,
+        y: pBounds.y,
+        width: Math.max(10, pBounds.width),
+        height: Math.max(10, pBounds.height),
+        fixed: true,
+        priority: 100,
+      },
+    ];
+    for (const ent of entityList) {
+      if (!positions.has(ent.id)) continue;
+      const isSupporting = supportingEntities.some((s) => s.id === ent.id);
+      if (!isSupporting && !ent.properties?.relativeTo) continue;
+      const pos = positions.get(ent.id)!;
+      const b = measureEntityBounds(ent);
+      suppCollisionBoxes.push({
+        id: ent.id,
+        x: pos.x,
+        y: pos.y,
+        width: b.width,
+        height: b.height,
+        fixed: Boolean(ent.properties?.relativeTo),
+        priority: ent.properties?.relativeTo ? 8 : 4,
+      });
+    }
+    const resolvedSupp = resolveLayoutCollisions(suppCollisionBoxes, 28);
+    for (const ent of entityList) {
+      const rp = resolvedSupp.get(ent.id);
+      if (rp) {
+        const b = measureEntityBounds(ent);
+        positions.set(ent.id, rp);
+        maxSuppX = Math.max(maxSuppX, rp.x + b.width);
+        maxSuppY = Math.max(maxSuppY, rp.y + b.height);
       }
     }
 
@@ -1470,7 +2243,12 @@ export function computeSceneGraphLayout(
       Boolean(r.label && !isNaN(Number(r.label)) && r.label.trim() !== ""),
   );
 
+  const hasTreePrimitivesOrEdges =
+    entityList.some((e) => e.primitiveType === "TreeNode" || e.semanticRole === "tree-node") ||
+    treeRelatedIds.size > 0;
+
   const isStrictTree =
+    hasTreePrimitivesOrEdges &&
     treeEntities.length > 0 &&
     multiParentNodes === 0 &&
     bidirPairCount === 0;
@@ -1516,8 +2294,11 @@ export function computeSceneGraphLayout(
     !isGraph &&
     explicitStrategy !== "dag" &&
     explicitStrategy !== "flow" &&
+    explicitStrategy !== "pipeline" &&
     explicitStrategy !== "graph" &&
     explicitStrategy !== "network" &&
+    conceptType !== "pipeline" &&
+    conceptType !== "ProcessPipeline" &&
     conceptType !== "graph" &&
     conceptType !== "network" &&
     (explicitStrategy === "tree" ||
@@ -1668,48 +2449,7 @@ export function computeSceneGraphLayout(
     }
 
     // 3. Position pointers, annotations, and auxiliary entities
-    for (const entity of entityList) {
-      if (positions.has(entity.id)) {
-        continue;
-      }
-      const isPointer =
-        entity.semanticRole === "pointer" ||
-        /^ptr-/i.test(entity.id) ||
-        entity.primitiveType === "Pointer" ||
-        /^(low|high|mid|left|right|i|j|k|head|tail|pivot)$/i.test(
-          entity.label || "",
-        );
-
-      if (isPointer) {
-        let targetCellId: string | undefined =
-          (entity.properties?.targetId as string) ||
-          (entity.properties?.target as string) ||
-          (entity.properties?.pointingTo as string);
-
-        if (!targetCellId) {
-          for (const rel of graph.relationships.values()) {
-            if (
-              rel.sourceEntityId === entity.id &&
-              positions.has(rel.targetEntityId)
-            ) {
-              targetCellId = rel.targetEntityId;
-              break;
-            }
-          }
-        }
-
-        if (targetCellId && positions.has(targetCellId)) {
-          const targetPos = positions.get(targetCellId)!;
-          const label = (entity.label || entity.id).toLowerCase();
-          const placeBelow = /^(high|right|j|tail|pivot)/i.test(label);
-          const ptrY = placeBelow ? targetPos.y + cellH + 16 : targetPos.y - 44;
-          positions.set(entity.id, {
-            x: targetPos.x + (cellW - 40) / 2,
-            y: ptrY,
-          });
-        }
-      }
-    }
+    positionPointerEntities(entityList, positions, graph, cellW, cellH);
 
     let overallMinX = Math.min(rawTreeLayout.bounds.x, origin.x);
     let overallMaxX = Math.max(
@@ -1981,12 +2721,13 @@ export function computeSceneGraphLayout(
       const isAnn =
         entity.primitiveType === "Annotation" ||
         entity.primitiveType === "Callout";
+      const b = deriveEntityBounds(entity, pos);
       collisionBoxes.push({
         id: entity.id,
         x: pos.x,
         y: pos.y,
-        width: isAnn ? 180 : 70,
-        height: isAnn ? 60 : 70,
+        width: b.width,
+        height: b.height,
         fixed: !isAnn,
         priority: isAnn ? 1 : 10,
       });
@@ -2126,48 +2867,7 @@ export function computeSceneGraphLayout(
     }
 
     // Position pointer entities (e.g. ptr-left, ptr-right, low, high, mid, i, j)
-    for (const entity of entityList) {
-      if (positions.has(entity.id)) {
-        continue;
-      }
-      const isPointer =
-        entity.semanticRole === "pointer" ||
-        /^ptr-/i.test(entity.id) ||
-        entity.primitiveType === "Pointer" ||
-        /^(low|high|mid|left|right|i|j|k|head|tail|pivot)$/i.test(
-          entity.label || "",
-        );
-
-      if (isPointer) {
-        let targetCellId: string | undefined =
-          (entity.properties?.targetId as string) ||
-          (entity.properties?.target as string) ||
-          (entity.properties?.pointingTo as string);
-
-        if (!targetCellId) {
-          for (const rel of graph.relationships.values()) {
-            if (
-              rel.sourceEntityId === entity.id &&
-              positions.has(rel.targetEntityId)
-            ) {
-              targetCellId = rel.targetEntityId;
-              break;
-            }
-          }
-        }
-
-        if (targetCellId && positions.has(targetCellId)) {
-          const targetPos = positions.get(targetCellId)!;
-          const label = (entity.label || entity.id).toLowerCase();
-          const placeBelow = /^(high|right|j|tail|pivot)/i.test(label);
-          const ptrY = placeBelow ? targetPos.y + cellH + 16 : targetPos.y - 44;
-          positions.set(entity.id, {
-            x: targetPos.x + (cellW - 40) / 2,
-            y: ptrY,
-          });
-        }
-      }
-    }
+    positionPointerEntities(entityList, positions, graph, cellW, cellH);
 
     let minX = Infinity;
     let maxX = -Infinity;
@@ -2288,45 +2988,7 @@ export function computeSceneGraphLayout(
     }
 
     // Position pointer entities (head, tail, curr, prev, ptr-*)
-    for (const entity of entityList) {
-      if (positions.has(entity.id)) {
-        continue;
-      }
-      const isPointer =
-        entity.semanticRole === "pointer" ||
-        /^ptr-/i.test(entity.id) ||
-        entity.primitiveType === "Pointer" ||
-        /^(head|tail|curr|prev|p|q)$/i.test(entity.label || "");
-
-      if (isPointer) {
-        let targetId =
-          (entity.properties?.targetId as string) ||
-          (entity.properties?.target as string) ||
-          (entity.properties?.pointingTo as string);
-
-        if (!targetId) {
-          for (const rel of graph.relationships.values()) {
-            if (
-              rel.sourceEntityId === entity.id &&
-              positions.has(rel.targetEntityId)
-            ) {
-              targetId = rel.targetEntityId;
-              break;
-            }
-          }
-        }
-
-        if (targetId && positions.has(targetId)) {
-          const tPos = positions.get(targetId)!;
-          const label = (entity.label || entity.id).toLowerCase();
-          const placeBelow = /^(tail|q)/i.test(label);
-          positions.set(entity.id, {
-            x: tPos.x + 20,
-            y: placeBelow ? tPos.y + 60 + 16 : tPos.y - 44,
-          });
-        }
-      }
-    }
+    positionPointerEntities(entityList, positions, graph, nodeW, 60, /^(tail|q)/i);
 
     let auxY = cursorY + 80;
     for (const entity of entityList) {
@@ -2352,23 +3014,58 @@ export function computeSceneGraphLayout(
 
   if (isStack) {
     const frames = entityList.filter((e) => e.primitiveType === "StackFrame");
-    const startX = previousLayout?.get(frames[0].id)?.x ?? origin.x;
-    const startY = previousLayout?.get(frames[0].id)?.y ?? origin.y;
+    const stackGroups = new Map<string, SemanticEntity[]>();
+    for (const f of frames) {
+      const cId =
+        (f.properties?.containerId as string | undefined) || "stack";
+      const list = stackGroups.get(cId) || [];
+      list.push(f);
+      stackGroups.set(cId, list);
+    }
+
+    const frameW = 140;
     const frameH = 40;
     const gap = 8;
+    const colGap = 80;
+    const baseStartX = origin.x;
+    const baseStartY = origin.y;
 
-    for (let i = 0; i < frames.length; i++) {
-      positions.set(frames[i].id, {
-        x: startX,
-        y: startY + i * (frameH + gap),
-      });
+    const groups = Array.from(stackGroups.values());
+    const hasContainerHeaders = groups.some((groupFrames) =>
+      groupFrames.some((f) => Boolean(f.properties?.stackLabel)),
+    );
+    const headerOffset = hasContainerHeaders ? 38 : 0;
+    const maxFrames = Math.max(...groups.map((g) => g.length), 1);
+
+    let cursorX = baseStartX;
+
+    for (const groupFrames of groups) {
+      groupFrames.sort(
+        (a, b) =>
+          Number(a.properties?.index ?? 0) - Number(b.properties?.index ?? 0),
+      );
+      // Bottom-align each stack column on a shared horizontal base line
+      const colTopY =
+        baseStartY +
+        headerOffset +
+        (maxFrames - groupFrames.length) * (frameH + gap);
+      for (let i = 0; i < groupFrames.length; i++) {
+        positions.set(groupFrames[i].id, {
+          x: cursorX,
+          y: colTopY + i * (frameH + gap),
+        });
+      }
+      cursorX += frameW + colGap;
     }
+
+    const maxHeight = headerOffset + maxFrames * (frameH + gap);
+    const totalStackWidth = Math.max(frameW, cursorX - baseStartX - colGap);
 
     for (const entity of entityList) {
       if (!positions.has(entity.id)) {
         positions.set(entity.id, {
-          x: startX + 160,
-          y: startY,
+          x: baseStartX + totalStackWidth + 60,
+          y: baseStartY,
         });
       }
     }
@@ -2376,10 +3073,54 @@ export function computeSceneGraphLayout(
     return {
       positions,
       bounds: {
-        x: startX,
-        y: startY,
-        width: 140,
-        height: frames.length * (frameH + gap),
+        x: baseStartX,
+        y: baseStartY,
+        width: totalStackWidth,
+        height: Math.max(80, maxHeight),
+      },
+    };
+  }
+
+  const isQueueOnly =
+    conceptType === "queue" ||
+    entityList.every(
+      (e) =>
+        e.primitiveType === "QueueItem" ||
+        e.primitiveType === "QueueElement" ||
+        e.primitiveType === "Annotation",
+    );
+
+  if (isQueueOnly) {
+    const qItems = entityList
+      .filter(
+        (e) =>
+          e.primitiveType === "QueueItem" || e.primitiveType === "QueueElement",
+      )
+      .sort(
+        (a, b) =>
+          Number(a.properties?.index ?? 0) - Number(b.properties?.index ?? 0),
+      );
+    const gap = 14;
+    let cursorX = origin.x;
+    let maxCellH = 48;
+    for (const item of qItems) {
+      const b = measureEntityBounds(item);
+      positions.set(item.id, { x: cursorX, y: origin.y });
+      cursorX += b.width + gap;
+      maxCellH = Math.max(maxCellH, b.height);
+    }
+    for (const entity of entityList) {
+      if (!positions.has(entity.id)) {
+        positions.set(entity.id, { x: origin.x, y: origin.y + maxCellH + 36 });
+      }
+    }
+    return {
+      positions,
+      bounds: {
+        x: origin.x,
+        y: origin.y,
+        width: Math.max(70, cursorX - origin.x - gap),
+        height: maxCellH + 20,
       },
     };
   }
@@ -2420,39 +3161,63 @@ export function computeSceneGraphLayout(
     }));
 
     const rawResult = computeGraphLayout(
-      graphNodes.map((n) => ({
-        id: n.id,
-        label: n.label ?? String(n.value ?? ""),
-      })),
+      graphNodes.map((n) => {
+        const b = deriveEntityBounds(n);
+        return {
+          id: n.id,
+          label: n.label ?? String(n.value ?? ""),
+          width: b.width,
+          height: b.height,
+        };
+      }),
       graphEdges,
       origin,
       graph.metadata?.focalEntityId as string | undefined,
     );
+
+    // Graph Layout Persistence: preserve previously assigned node positions ONLY if all current graph nodes
+    // were already placed AND their current bounding boxes do not collide at those previous coordinates.
+    let canReusePreviousLayout =
+      previousLayout !== undefined &&
+      graphNodes.length > 0 &&
+      graphNodes.every((n) => previousLayout.has(n.id));
+    if (canReusePreviousLayout && previousLayout) {
+      const prevBoxes: LayoutBounds[] = [];
+      for (const n of graphNodes) {
+        const pp = previousLayout.get(n.id)!;
+        prevBoxes.push(deriveEntityBounds(n, pp));
+      }
+      for (let i = 0; i < prevBoxes.length && canReusePreviousLayout; i++) {
+        for (let j = i + 1; j < prevBoxes.length; j++) {
+          if (checkAABBCollision(prevBoxes[i], prevBoxes[j], 16)) {
+            canReusePreviousLayout = false;
+            break;
+          }
+        }
+      }
+    }
 
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
 
-    // Graph Layout Persistence: preserve previously assigned node positions ONLY if all current graph nodes were already placed
-    const canReusePreviousLayout =
-      previousLayout !== undefined &&
-      graphNodes.length > 0 &&
-      graphNodes.every((n) => previousLayout.has(n.id));
-
     for (const node of graphNodes) {
       const pos =
-        (canReusePreviousLayout ? previousLayout.get(node.id) : undefined) ??
+        (canReusePreviousLayout ? previousLayout!.get(node.id) : undefined) ??
         rawResult.positions.get(node.id) ??
         origin;
+      const b = deriveEntityBounds(node, pos);
       positions.set(node.id, pos);
       minX = Math.min(minX, pos.x);
-      maxX = Math.max(maxX, pos.x + GRAPH_LAYOUT.NODE_DIAMETER);
+      maxX = Math.max(maxX, pos.x + b.width);
       minY = Math.min(minY, pos.y);
-      maxY = Math.max(maxY, pos.y + GRAPH_LAYOUT.NODE_DIAMETER);
+      maxY = Math.max(maxY, pos.y + b.height);
     }
 
-    // Ensure auxiliary entities also have positions without occluding graph nodes
+    // Ensure auxiliary entities also have positions without occluding graph nodes or each other
+    let auxRowX = minX === Infinity ? origin.x : minX;
+    const auxRowY = (maxY === -Infinity ? origin.y : maxY) + 48;
     for (const entity of entityList) {
       if (!positions.has(entity.id)) {
         const targetId = entity.properties?.targetEntityId as
@@ -2460,12 +3225,15 @@ export function computeSceneGraphLayout(
           | undefined;
         const targetPos = targetId ? positions.get(targetId) : undefined;
         if (targetPos) {
+          const tEnt = graphNodes.find((n) => n.id === targetId);
+          const tBounds = tEnt
+            ? deriveEntityBounds(tEnt, targetPos)
+            : { ...targetPos, width: GRAPH_LAYOUT.NODE_DIAMETER, height: GRAPH_LAYOUT.NODE_DIAMETER };
           positions.set(entity.id, {
-            x: targetPos.x + GRAPH_LAYOUT.NODE_DIAMETER + 16,
-            y: targetPos.y - 8,
+            x: tBounds.x + tBounds.width + 16,
+            y: tBounds.y - 8,
           });
         } else {
-          // If entity is a table (e.g. dist-table, distance table), position side-by-side alongside the graph
           const isTable =
             entity.primitiveType === "Table" ||
             entity.primitiveType === "table" ||
@@ -2481,21 +3249,55 @@ export function computeSceneGraphLayout(
               };
             positions.set(entity.id, pos);
           } else {
-            const pos = previousLayout?.get(entity.id) ?? {
-              x: minX === Infinity ? origin.x : minX,
-              y: (maxY === -Infinity ? origin.y : maxY) + 40,
-            };
+            const b = deriveEntityBounds(entity);
+            const pos =
+              (canReusePreviousLayout ? previousLayout?.get(entity.id) : undefined) ?? {
+                x: auxRowX,
+                y: auxRowY,
+              };
             positions.set(entity.id, pos);
+            auxRowX = pos.x + b.width + 28;
           }
         }
       }
     }
 
-    for (const [id, pos] of positions.entries()) {
+    // Run universal collision resolution safety net on all entities in isGraph
+    const graphCollisionBoxes: CollisionBox[] = [];
+    for (const entity of entityList) {
+      const pos = positions.get(entity.id);
+      if (!pos) continue;
+      const isAnn =
+        entity.primitiveType === "Annotation" ||
+        entity.primitiveType === "Callout";
+      const b = deriveEntityBounds(entity, pos);
+      graphCollisionBoxes.push({
+        id: entity.id,
+        x: pos.x,
+        y: pos.y,
+        width: b.width,
+        height: b.height,
+        fixed: !isAnn && canReusePreviousLayout,
+        priority: isAnn ? 1 : 10,
+      });
+    }
+    const resolvedGraphAll = resolveLayoutCollisions(graphCollisionBoxes, 20);
+    for (const [id, pos] of resolvedGraphAll) {
+      positions.set(id, pos);
+    }
+
+    minX = Infinity;
+    maxX = -Infinity;
+    minY = Infinity;
+    maxY = -Infinity;
+    for (const entity of entityList) {
+      const pos = positions.get(entity.id);
+      if (!pos) continue;
+      const b = deriveEntityBounds(entity, pos);
       minX = Math.min(minX, pos.x);
-      maxX = Math.max(maxX, pos.x + GRAPH_LAYOUT.NODE_DIAMETER);
+      maxX = Math.max(maxX, pos.x + b.width);
       minY = Math.min(minY, pos.y);
-      maxY = Math.max(maxY, pos.y + GRAPH_LAYOUT.NODE_DIAMETER);
+      maxY = Math.max(maxY, pos.y + b.height);
     }
 
     return {
@@ -2541,7 +3343,11 @@ export function computeSceneGraphLayout(
     (isSwimlaneOrSequence || actorEntities.length >= 2) &&
     actorEntities.length >= 2
   ) {
-    const actorSpacing = 360;
+    const maxActorWidth = Math.max(
+      140,
+      ...actorEntities.map((a) => deriveEntityBounds(a).width),
+    );
+    const actorSpacing = Math.max(420, maxActorWidth + 240);
     const actorPositions: LayoutPoint[] = [];
 
     for (let i = 0; i < actorEntities.length; i++) {
@@ -2555,33 +3361,59 @@ export function computeSceneGraphLayout(
     const nonActorEntities = entityList.filter(
       (e) => !actorEntities.some((a) => a.id === e.id),
     );
-    let currentY = origin.y + 70;
+    const actorBottomY =
+      origin.y + Math.max(...actorEntities.map((a) => deriveEntityBounds(a).height)) + 48;
+    let currentY = actorBottomY;
 
     for (const entity of nonActorEntities) {
       const prevPos = previousLayout?.get(entity.id);
+      const b = deriveEntityBounds(entity);
       if (prevPos) {
         positions.set(entity.id, prevPos);
       } else {
-        const b = deriveEntityBounds(entity);
-        const midX =
-          (actorPositions[0].x + actorPositions[actorPositions.length - 1].x) /
-            2 -
-          b.width / 2;
-        positions.set(entity.id, { x: midX, y: currentY });
-        currentY += b.height + 24;
+        const spanCenterX =
+          (actorPositions[0].x +
+            actorPositions[actorPositions.length - 1].x +
+            maxActorWidth) /
+          2;
+        positions.set(entity.id, { x: spanCenterX - b.width / 2, y: currentY });
+        currentY += b.height + 28;
       }
     }
 
-    const minX = Math.min(...actorPositions.map((p) => p.x));
-    const maxX = Math.max(...actorPositions.map((p) => p.x + 140));
+    const seqBoxes: CollisionBox[] = entityList
+      .filter((e) => positions.has(e.id))
+      .map((e) => {
+        const p = positions.get(e.id)!;
+        const b = deriveEntityBounds(e, p);
+        const isActor = actorEntities.some((a) => a.id === e.id);
+        return {
+          id: e.id,
+          x: p.x,
+          y: p.y,
+          width: b.width,
+          height: b.height,
+          fixed: isActor,
+          priority: isActor ? 10 : 3,
+        };
+      });
+    const resolvedSeq = resolveLayoutCollisions(seqBoxes, 24);
+    for (const [id, rp] of resolvedSeq.entries()) {
+      positions.set(id, rp);
+    }
+
+    const allSeqBounds = entityList
+      .filter((e) => positions.has(e.id))
+      .map((e) => deriveEntityBounds(e, positions.get(e.id)!));
+    const seqTotalBounds = computeSceneBounds(allSeqBounds);
 
     return {
       positions,
       bounds: {
-        x: minX,
-        y: origin.y,
-        width: Math.max(380, maxX - minX),
-        height: Math.max(160, currentY - origin.y + 40),
+        x: seqTotalBounds.x,
+        y: seqTotalBounds.y,
+        width: Math.max(420, seqTotalBounds.width),
+        height: Math.max(180, seqTotalBounds.height),
       },
     };
   }
@@ -2824,78 +3656,388 @@ export function computeSceneGraphLayout(
     }
   }
 
-  // Check for closed loop / cycle (e.g. Thermodynamic / Metabolic cycle)
+  // Generalized cycle detection via 3-color DFS on activeEntities (supports cycles of any size,
+  // including graphs with external trigger/source nodes like Sunlight or auxiliary sinks)
+  const dirAdj = new Map<string, string[]>();
+  for (const e of activeEntities) {
+    dirAdj.set(e.id, []);
+  }
+  for (const rel of graph.relationships.values()) {
+    const src = resolveEntityId(rel.sourceEntityId);
+    const tgt = resolveEntityId(rel.targetEntityId);
+    if (dirAdj.has(src) && dirAdj.has(tgt) && src !== tgt) {
+      const list = dirAdj.get(src)!;
+      if (!list.includes(tgt)) list.push(tgt);
+    }
+  }
+
+  let hasDirectedCycle = false;
+  const dfsColor = new Map<string, 0 | 1 | 2>(); // 0=unvisited, 1=visiting, 2=done
+  for (const e of activeEntities) dfsColor.set(e.id, 0);
+  const dfsVisit = (u: string): void => {
+    dfsColor.set(u, 1);
+    for (const v of dirAdj.get(u) || []) {
+      const col = dfsColor.get(v) ?? 0;
+      if (col === 1) {
+        hasDirectedCycle = true;
+      } else if (col === 0) {
+        dfsVisit(v);
+      }
+    }
+    dfsColor.set(u, 2);
+  };
+  for (const e of activeEntities) {
+    if (dfsColor.get(e.id) === 0) {
+      dfsVisit(e.id);
+    }
+  }
+
+  // Identify cycle participants (nodes with both in>0 and out>0 or inside a back-edge loop)
+  // so a multi-stage feedforward pipeline with a single feedback loop edge is NOT flattened into a circle.
+  const cycleCoreNodes = activeEntities.filter(
+    (e) => (inDegrees.get(e.id) ?? 0) >= 1 && (outDegrees.get(e.id) ?? 0) >= 1,
+  );
+  const allNodesAreCycleParticipants =
+    activeEntities.length >= 3 &&
+    Array.from(inDegrees.values()).every((d) => d >= 1) &&
+    Array.from(outDegrees.values()).every((d) => d >= 1);
+  const explicitPipelineOrDag =
+    explicitStrategy === "pipeline" ||
+    explicitStrategy === "dag" ||
+    explicitStrategy === "flow" ||
+    conceptType === "pipeline" ||
+    conceptType === "ProcessPipeline" ||
+    conceptType === "dag" ||
+    conceptType === "flow" ||
+    (typeof conceptType === "string" &&
+      conceptType.toLowerCase().includes("pipeline"));
+
+  const isMostlyCyclic =
+    !explicitPipelineOrDag &&
+    (allNodesAreCycleParticipants ||
+      (hasDirectedCycle &&
+        cycleCoreNodes.length >= 3 &&
+        cycleCoreNodes.length / activeEntities.length >= 0.6));
+
   const isLoop =
     explicitStrategy === "cycle" ||
     conceptType === "cycle" ||
-    (activeEntities.length >= 3 &&
-      activeEntities.length <= 8 &&
-      Array.from(inDegrees.values()).every((d) => d >= 1) &&
-      Array.from(outDegrees.values()).every((d) => d >= 1));
+    isMostlyCyclic;
 
   if (isLoop) {
-    // Dynamically size the cycle radius so circumference accommodates all node bounding boxes
-    const totalSpan = activeEntities.reduce((sum, e) => {
+    // Partition cycle ring nodes vs external source/trigger nodes (in=0) vs sink nodes (out=0)
+    const externalSources = activeEntities.filter(
+      (e) => (inDegrees.get(e.id) ?? 0) === 0 && (outDegrees.get(e.id) ?? 0) > 0,
+    );
+    const externalSinks = activeEntities.filter(
+      (e) => (outDegrees.get(e.id) ?? 0) === 0 && (inDegrees.get(e.id) ?? 0) > 0,
+    );
+    const isolatedExtras = activeEntities.filter(
+      (e) => (inDegrees.get(e.id) ?? 0) === 0 && (outDegrees.get(e.id) ?? 0) === 0,
+    );
+
+    const ringSet = activeEntities.filter(
+      (e) =>
+        !externalSources.includes(e) &&
+        !externalSinks.includes(e) &&
+        !isolatedExtras.includes(e),
+    );
+    const unorderedRing = ringSet.length >= 3 ? ringSet : activeEntities;
+
+    // Order ring nodes sequentially along directed edges so consecutive cycle stages sit side-by-side clockwise
+    const ringIdSet = new Set(unorderedRing.map((e) => e.id));
+    const orderedRing: SemanticEntity[] = [];
+    const ringVisited = new Set<string>();
+    const entityById = new Map(unorderedRing.map((e) => [e.id, e]));
+
+    const dfsOrder = (currId: string) => {
+      if (ringVisited.has(currId)) return;
+      ringVisited.add(currId);
+      const ent = entityById.get(currId);
+      if (ent) orderedRing.push(ent);
+      for (const nxt of dirAdj.get(currId) || []) {
+        if (ringIdSet.has(nxt) && !ringVisited.has(nxt)) {
+          dfsOrder(nxt);
+        }
+      }
+    };
+    if (unorderedRing.length > 0) {
+      dfsOrder(unorderedRing[0].id);
+      for (const e of unorderedRing) {
+        if (!ringVisited.has(e.id)) {
+          dfsOrder(e.id);
+        }
+      }
+    }
+
+    // Only reuse previous ring positions if EVERY ring/external node was already placed without collisions
+    let canReuseRing =
+      previousLayout !== undefined &&
+      activeEntities.length > 0 &&
+      activeEntities.every((e) => previousLayout.has(e.id));
+    if (canReuseRing && previousLayout) {
+      const prevBoxes = activeEntities.map((e) =>
+        deriveEntityBounds(e, previousLayout.get(e.id)!),
+      );
+      for (let i = 0; i < prevBoxes.length && canReuseRing; i++) {
+        for (let j = i + 1; j < prevBoxes.length; j++) {
+          if (checkAABBCollision(prevBoxes[i], prevBoxes[j], 16)) {
+            canReuseRing = false;
+            break;
+          }
+        }
+      }
+    }
+
+    // Dynamically size ring radius from circumference needed by all node bounding boxes + edge spacing
+    const totalSpan = orderedRing.reduce((sum, e) => {
       const b = deriveEntityBounds(e);
-      return sum + Math.max(b.width, b.height) + 40;
+      return sum + Math.max(b.width, b.height) + 64;
     }, 0);
-    const radius = Math.max(160, Math.round(totalSpan / (2 * Math.PI)));
-    const cx = origin.x + radius + 40;
-    const cy = origin.y + radius + 20;
-    const n = activeEntities.length;
+    const radius = Math.max(210, Math.round(totalSpan / (2 * Math.PI)));
+    const ringPadding = externalSources.length > 0 ? 150 : 60;
+    const cx = origin.x + radius + ringPadding;
+    const cy = origin.y + radius + 90;
+    const n = orderedRing.length;
+    const nodeAngles = new Map<string, number>();
 
     for (let i = 0; i < n; i++) {
-      const ent = activeEntities[i];
-      const prevPos = previousLayout?.get(ent.id);
-      if (prevPos) {
-        positions.set(ent.id, prevPos);
+      const ent = orderedRing[i];
+      const angle = (2 * Math.PI * i) / n - Math.PI / 2;
+      nodeAngles.set(ent.id, angle);
+      if (canReuseRing && previousLayout?.has(ent.id)) {
+        positions.set(ent.id, previousLayout.get(ent.id)!);
       } else {
-        const angle = (2 * Math.PI * i) / n - Math.PI / 2;
         const b = deriveEntityBounds(ent);
         const x = Math.round(cx + radius * Math.cos(angle) - b.width / 2);
         const y = Math.round(cy + radius * Math.sin(angle) - b.height / 2);
         positions.set(ent.id, { x, y });
       }
     }
+
+    // Position external sources (e.g. Sunlight) outside the ring near their primary target
+    for (let sIdx = 0; sIdx < externalSources.length; sIdx++) {
+      const src = externalSources[sIdx];
+      const targets = dirAdj.get(src.id) || [];
+      const targetAngle =
+        (targets[0] ? nodeAngles.get(targets[0]) : undefined) ??
+        -Math.PI * 0.75 + sIdx * 0.4;
+      const b = deriveEntityBounds(src);
+      const extRadius = radius + 165;
+      const x = Math.round(cx + extRadius * Math.cos(targetAngle) - b.width / 2);
+      const y = Math.round(cy + extRadius * Math.sin(targetAngle) - b.height / 2);
+      positions.set(
+        src.id,
+        canReuseRing && previousLayout?.has(src.id)
+          ? previousLayout.get(src.id)!
+          : { x, y },
+      );
+    }
+
+    // Position external sinks outside the ring near their feeder
+    for (let kIdx = 0; kIdx < externalSinks.length; kIdx++) {
+      const snk = externalSinks[kIdx];
+      let feederId: string | undefined;
+      for (const rel of graph.relationships.values()) {
+        if (resolveEntityId(rel.targetEntityId) === snk.id) {
+          feederId = resolveEntityId(rel.sourceEntityId);
+          break;
+        }
+      }
+      const feederAngle =
+        (feederId ? nodeAngles.get(feederId) : undefined) ??
+        Math.PI * 0.25 + kIdx * 0.4;
+      const b = deriveEntityBounds(snk);
+      const extRadius = radius + 165;
+      const x = Math.round(cx + extRadius * Math.cos(feederAngle) - b.width / 2);
+      const y = Math.round(cy + extRadius * Math.sin(feederAngle) - b.height / 2);
+      positions.set(
+        snk.id,
+        canReuseRing && previousLayout?.has(snk.id)
+          ? previousLayout.get(snk.id)!
+          : { x, y },
+      );
+    }
+
+    // Position isolated extras cleanly along the right margin outside the ring
+    let extraY = cy - radius;
+    for (const ext of isolatedExtras) {
+      const b = deriveEntityBounds(ext);
+      positions.set(
+        ext.id,
+        canReuseRing && previousLayout?.has(ext.id)
+          ? previousLayout.get(ext.id)!
+          : {
+              x: Math.round(cx + radius + 160),
+              y: extraY,
+            },
+      );
+      extraY += b.height + 28;
+    }
+
+    // Guarantee zero AABB overlap among cycle ring/external cards of arbitrary dimensions
+    const ringCollisionBoxes: CollisionBox[] = [];
+    for (const ent of [
+      ...orderedRing,
+      ...externalSources,
+      ...externalSinks,
+      ...isolatedExtras,
+    ]) {
+      const p = positions.get(ent.id);
+      if (!p) continue;
+      const b = deriveEntityBounds(ent, p);
+      ringCollisionBoxes.push({
+        id: ent.id,
+        x: p.x,
+        y: p.y,
+        width: b.width,
+        height: b.height,
+        fixed: false,
+        priority: 5,
+      });
+    }
+    const resolvedRing = resolveLayoutCollisions(ringCollisionBoxes, 28);
+    for (const [id, rp] of resolvedRing.entries()) {
+      positions.set(id, rp);
+    }
   } else {
-    // Multi-Rank DAG / Pipeline Layout
+    // Multi-Rank DAG / Pipeline Layout (supports both acyclic DAGs and pipelines with feedback back-edges)
+    const isLegendLikeBox = (e: SemanticEntity): boolean => {
+      const role = (e.semanticRole || "").toLowerCase();
+      const s = `${e.id} ${e.label || ""}`.toLowerCase();
+      return (
+        role === "legend" ||
+        role === "summary" ||
+        role === "complexity" ||
+        /^(?:legend|key|complexity|summary|note)[-_]?/i.test(e.id) ||
+        /\b(?:legend|color key|arrows\s*=)\b/i.test(s)
+      );
+    };
+
+    const isSummaryBannerBox = (e: SemanticEntity): boolean => {
+      const role = (e.semanticRole || "").toLowerCase();
+      const s = `${e.id} ${e.label || ""}`.toLowerCase();
+      return (
+        role === "summary" ||
+        role === "overview" ||
+        role === "banner" ||
+        /^(?:end[-_ ]to[-_ ]end|overview|flow[-_ ]summary|summary[-_ ]banner)/i.test(
+          s.trim(),
+        ) ||
+        /\bend-to-end flow\b/i.test(s)
+      );
+    };
+
+    const connectedEntities = activeEntities.filter(
+      (e) => (inDegrees.get(e.id) ?? 0) > 0 || (outDegrees.get(e.id) ?? 0) > 0,
+    );
+    const disconnectedEntities = activeEntities.filter(
+      (e) => (inDegrees.get(e.id) ?? 0) === 0 && (outDegrees.get(e.id) ?? 0) === 0,
+    );
+
+    const hasConnectedDag =
+      connectedEntities.length >= 3 && disconnectedEntities.length > 0;
+    const dagEntities = hasConnectedDag ? connectedEntities : activeEntities;
+    const summaryBannerBoxes = hasConnectedDag
+      ? disconnectedEntities.filter(isSummaryBannerBox)
+      : [];
+    const legendSideBoxes = hasConnectedDag
+      ? disconnectedEntities.filter(
+          (e) => !isSummaryBannerBox(e) && isLegendLikeBox(e),
+        )
+      : [];
+    const tierHeaderBoxes = hasConnectedDag
+      ? disconnectedEntities.filter(
+          (e) => !isSummaryBannerBox(e) && !isLegendLikeBox(e),
+        )
+      : [];
+
+    // Identify cycle back-edges via DFS so feedback edges don't distort rank layering
+    const dagEntityIds = new Set(dagEntities.map((e) => e.id));
+    const backEdges = new Set<string>();
+    const rankDfsColor = new Map<string, 0 | 1 | 2>();
+    for (const e of dagEntities) rankDfsColor.set(e.id, 0);
+    const markBackEdges = (u: string) => {
+      rankDfsColor.set(u, 1);
+      for (const v of dirAdj.get(u) || []) {
+        if (!dagEntityIds.has(v)) continue;
+        const c = rankDfsColor.get(v) ?? 0;
+        if (c === 1) {
+          backEdges.add(`${u}->${v}`);
+        } else if (c === 0) {
+          markBackEdges(v);
+        }
+      }
+      rankDfsColor.set(u, 2);
+    };
+    for (const e of dagEntities) {
+      if ((inDegrees.get(e.id) ?? 0) === 0 && rankDfsColor.get(e.id) === 0) {
+        markBackEdges(e.id);
+      }
+    }
+    for (const e of dagEntities) {
+      if (rankDfsColor.get(e.id) === 0) {
+        markBackEdges(e.id);
+      }
+    }
+
+    const dagInDegrees = new Map<string, number>();
+    for (const e of dagEntities) dagInDegrees.set(e.id, 0);
+    for (const rel of graph.relationships.values()) {
+      const src = resolveEntityId(rel.sourceEntityId);
+      const tgt = resolveEntityId(rel.targetEntityId);
+      if (
+        dagEntityIds.has(src) &&
+        dagEntityIds.has(tgt) &&
+        src !== tgt &&
+        !backEdges.has(`${src}->${tgt}`)
+      ) {
+        dagInDegrees.set(tgt, (dagInDegrees.get(tgt) ?? 0) + 1);
+      }
+    }
+
     const ranks = new Map<string, number>();
-    for (const entity of activeEntities) {
-      if ((inDegrees.get(entity.id) ?? 0) === 0) {
+    for (const entity of dagEntities) {
+      if ((dagInDegrees.get(entity.id) ?? 0) === 0) {
         ranks.set(entity.id, 0);
       }
     }
 
-    // Propagate ranks along outgoing relationships
-    for (let iter = 0; iter < activeEntities.length; iter++) {
+    // Propagate ranks along forward (non-back-edge) relationships
+    for (let iter = 0; iter < dagEntities.length; iter++) {
+      let changed = false;
       for (const rel of graph.relationships.values()) {
         const src = resolveEntityId(rel.sourceEntityId);
         const tgt = resolveEntityId(rel.targetEntityId);
+        if (backEdges.has(`${src}->${tgt}`)) continue;
         const srcRank = ranks.get(src);
-        if (srcRank != null && inDegrees.has(tgt)) {
+        if (srcRank != null && dagInDegrees.has(tgt)) {
           const currTargetRank = ranks.get(tgt) ?? 0;
-          ranks.set(tgt, Math.max(currTargetRank, srcRank + 1));
+          if (srcRank + 1 > currTargetRank) {
+            ranks.set(tgt, srcRank + 1);
+            changed = true;
+          }
         }
       }
+      if (!changed) break;
     }
 
     // Fallback: any entity with unset rank defaults to 0
-    for (const entity of activeEntities) {
+    for (const entity of dagEntities) {
       if (!ranks.has(entity.id)) {
         ranks.set(entity.id, 0);
       }
     }
 
-    // Topology classification: detect dense/cyclic network graphs that should NOT use rank layout.
-    // A topology qualifies as a "network graph" (not a DAG/pipeline) when:
-    //  1. It has many edges relative to nodes (dense connectivity), OR
-    //  2. It has bidirectional edges (undirected network), OR
-    //  3. After propagation, a large majority of nodes land at rank-0 in a connected graph with edges.
-    // In these cases, a circular force-directed layout is vastly more readable than a rank column.
+    const dagRankCount = new Set(ranks.values()).size;
+    const isAcyclicMultiLayerDag =
+      !hasDirectedCycle &&
+      Array.from(graph.relationships.values()).length > 0 &&
+      dagRankCount >= 2;
+
     const relCount = Array.from(graph.relationships.values()).length;
-    const n = activeEntities.length;
-    const isDense = n >= 3 && relCount >= n; // edges >= nodes ⟹ cycles likely
-    // Count bidirectional pairs
+    const n = dagEntities.length;
+    const isDense = n >= 3 && relCount >= n;
     const edgePairs = new Set<string>();
     let bidirCount = 0;
     for (const rel of graph.relationships.values()) {
@@ -2918,14 +4060,16 @@ export function computeSceneGraphLayout(
       conceptType === "ProcessPipeline" ||
       conceptType === "dag" ||
       conceptType === "flow" ||
+      isAcyclicMultiLayerDag ||
+      dagRankCount >= 3 ||
       (typeof conceptType === "string" &&
         conceptType.toLowerCase().includes("pipeline"));
 
-    // Use network-graph (circular) layout when topology is clearly non-DAG
+    // Only use circular network layout for dense undirected/bidirectional graphs, NEVER for multi-layer DAGs/pipelines
     const useNetworkLayout =
       (isDense || hasManyBidirEdges) &&
       !isPipelineOrDag &&
-      // Don't override explicit pipeline/sequence/swimlane strategies
+      !isAcyclicMultiLayerDag &&
       explicitStrategy !== "pipeline" &&
       explicitStrategy !== "sequence" &&
       explicitStrategy !== "swimlane" &&
@@ -2933,12 +4077,15 @@ export function computeSceneGraphLayout(
       graph.metadata?.readingDirection !== "top_to_bottom";
 
     if (useNetworkLayout) {
-      // Circular network-graph layout: uses same algorithm as computeGraphLayout
-      // but operates directly on SemanticEntity list so no primitiveType filter is needed.
-      const graphNodeInputs: GraphNodeInput[] = activeEntities.map((e) => ({
-        id: e.id,
-        label: e.label || String(e.value ?? e.id),
-      }));
+      const graphNodeInputs: GraphNodeInput[] = dagEntities.map((e) => {
+        const b = deriveEntityBounds(e);
+        return {
+          id: e.id,
+          label: e.label || String(e.value ?? e.id),
+          width: b.width,
+          height: b.height,
+        };
+      });
       const graphEdgeInputs: GraphEdgeInput[] = Array.from(
         graph.relationships.values(),
       ).map((r) => ({
@@ -2956,209 +4103,546 @@ export function computeSceneGraphLayout(
         graph.metadata?.focalEntityId as string | undefined,
       );
 
-      for (const entity of activeEntities) {
-        const prevPos = previousLayout?.get(entity.id);
-        if (prevPos) {
-          positions.set(entity.id, prevPos);
-        } else {
-          const pos = networkLayout.positions.get(entity.id);
-          if (pos) {
-            positions.set(entity.id, pos);
+      let canReuseNet =
+        previousLayout !== undefined &&
+        dagEntities.every((e) => previousLayout.has(e.id));
+      if (canReuseNet && previousLayout) {
+        const prevBoxes = dagEntities.map((e) =>
+          deriveEntityBounds(e, previousLayout.get(e.id)!),
+        );
+        for (let i = 0; i < prevBoxes.length && canReuseNet; i++) {
+          for (let j = i + 1; j < prevBoxes.length; j++) {
+            if (checkAABBCollision(prevBoxes[i], prevBoxes[j], 16)) {
+              canReuseNet = false;
+              break;
+            }
           }
         }
       }
+
+      for (const entity of dagEntities) {
+        const pos =
+          (canReuseNet ? previousLayout!.get(entity.id) : undefined) ??
+          networkLayout.positions.get(entity.id);
+        if (pos) {
+          positions.set(entity.id, pos);
+        }
+      }
     } else {
-
-    // Group by rank
-    const rankGroups = new Map<number, SemanticEntity[]>();
-    for (const entity of activeEntities) {
-      const rank = ranks.get(entity.id) ?? 0;
-      const group = rankGroups.get(rank) ?? [];
-      group.push(entity);
-      rankGroups.set(rank, group);
-    }
-
-    const distinctRanks = Array.from(rankGroups.keys()).sort((a, b) => a - b);
-    const allAtRankZero = distinctRanks.length === 1 && distinctRanks[0] === 0;
-
-    if (allAtRankZero && activeEntities.length > 4) {
-      // Balanced 2D Grid Layout for disconnected or parallel entities
-      const cols = Math.min(4, Math.ceil(Math.sqrt(activeEntities.length)));
-      const cellGapX = 40;
-      const cellGapY = 32;
-
-      // Compute column widths and row heights dynamically
-      const colWidths: number[] = new Array(cols).fill(120);
-      const rowHeights: number[] = [];
-
-      for (let i = 0; i < activeEntities.length; i++) {
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const b = deriveEntityBounds(activeEntities[i]);
-        colWidths[col] = Math.max(colWidths[col], b.width);
-        rowHeights[row] = Math.max(rowHeights[row] ?? 0, b.height);
+      // Group connected entities by rank
+      const rankGroups = new Map<number, SemanticEntity[]>();
+      for (const entity of dagEntities) {
+        const rank = ranks.get(entity.id) ?? 0;
+        const group = rankGroups.get(rank) ?? [];
+        group.push(entity);
+        rankGroups.set(rank, group);
       }
 
-      for (let i = 0; i < activeEntities.length; i++) {
-        const ent = activeEntities[i];
-        const prevPos = previousLayout?.get(ent.id);
-        if (prevPos) {
-          positions.set(ent.id, prevPos);
-        } else {
-          const col = i % cols;
-          const row = Math.floor(i / cols);
+      const distinctRanks = Array.from(rankGroups.keys()).sort((a, b) => a - b);
+      const allAtRankZero = distinctRanks.length === 1 && distinctRanks[0] === 0;
+
+      // Multi-Pass Barycenter + Adjacent-Swap Crossing Minimization
+      // Uses previousLayout only as a deterministic tie-breaker to preserve relative order stability.
+      const undirectedNbrs = new Map<string, string[]>();
+      for (const ent of dagEntities) undirectedNbrs.set(ent.id, []);
+      for (const rel of graph.relationships.values()) {
+        const s = resolveEntityId(rel.sourceEntityId);
+        const t = resolveEntityId(rel.targetEntityId);
+        if (undirectedNbrs.has(s) && undirectedNbrs.has(t) && s !== t) {
+          undirectedNbrs.get(s)!.push(t);
+          undirectedNbrs.get(t)!.push(s);
+        }
+      }
+
+      const sortRankByNbrs = (currRankIdx: number, refRankIdx: number) => {
+        const refList = rankGroups.get(refRankIdx) ?? [];
+        const currList = rankGroups.get(currRankIdx) ?? [];
+        if (refList.length === 0 || currList.length <= 1) return;
+        const refPos = new Map<string, number>();
+        refList.forEach((e, idx) => refPos.set(e.id, idx));
+        const bary = new Map<string, number>();
+        currList.forEach((e, origIdx) => {
+          const matches = (undirectedNbrs.get(e.id) ?? []).filter((id) =>
+            refPos.has(id),
+          );
+          if (matches.length > 0) {
+            bary.set(
+              e.id,
+              matches.reduce((s, id) => s + refPos.get(id)!, 0) /
+                matches.length,
+            );
+          } else {
+            bary.set(e.id, origIdx);
+          }
+        });
+        currList.sort((a, b) => {
+          const diff = bary.get(a.id)! - bary.get(b.id)!;
+          if (Math.abs(diff) > 1e-6) return diff;
+          const prevA = previousLayout?.get(a.id);
+          const prevB = previousLayout?.get(b.id);
+          if (prevA && prevB) {
+            return prevA.y - prevB.y || prevA.x - prevB.x;
+          }
+          return 0;
+        });
+      };
+
+      for (let sweep = 0; sweep < 5; sweep++) {
+        for (let i = 1; i < distinctRanks.length; i++) {
+          sortRankByNbrs(distinctRanks[i], distinctRanks[i - 1]);
+        }
+        for (let i = distinctRanks.length - 2; i >= 0; i--) {
+          sortRankByNbrs(distinctRanks[i], distinctRanks[i + 1]);
+        }
+      }
+
+      // Adjacent-pair crossing reduction pass within each rank
+      const countCrossingsBetween = (
+        listA: SemanticEntity[],
+        listB: SemanticEntity[],
+      ): number => {
+        const posA = new Map<string, number>();
+        const posB = new Map<string, number>();
+        listA.forEach((e, i) => posA.set(e.id, i));
+        listB.forEach((e, i) => posB.set(e.id, i));
+        const pairEdges: Array<[number, number]> = [];
+        for (const eA of listA) {
+          const idxA = posA.get(eA.id)!;
+          for (const nbr of undirectedNbrs.get(eA.id) || []) {
+            const idxB = posB.get(nbr);
+            if (idxB !== undefined) {
+              pairEdges.push([idxA, idxB]);
+            }
+          }
+        }
+        let crossings = 0;
+        for (let i = 0; i < pairEdges.length; i++) {
+          for (let j = i + 1; j < pairEdges.length; j++) {
+            const [a1, b1] = pairEdges[i];
+            const [a2, b2] = pairEdges[j];
+            if ((a1 < a2 && b1 > b2) || (a1 > a2 && b1 < b2)) {
+              crossings++;
+            }
+          }
+        }
+        return crossings;
+      };
+
+      for (let rIdx = 0; rIdx < distinctRanks.length; rIdx++) {
+        const currList = rankGroups.get(distinctRanks[rIdx]) ?? [];
+        if (currList.length <= 1) continue;
+        const prevList =
+          rIdx > 0 ? rankGroups.get(distinctRanks[rIdx - 1]) ?? [] : [];
+        const nextList =
+          rIdx < distinctRanks.length - 1
+            ? rankGroups.get(distinctRanks[rIdx + 1]) ?? []
+            : [];
+        for (let pass = 0; pass < currList.length; pass++) {
+          let swapped = false;
+          for (let k = 0; k < currList.length - 1; k++) {
+            const before =
+              (prevList.length > 0 ? countCrossingsBetween(prevList, currList) : 0) +
+              (nextList.length > 0 ? countCrossingsBetween(currList, nextList) : 0);
+            const tmp = currList[k];
+            currList[k] = currList[k + 1];
+            currList[k + 1] = tmp;
+            const after =
+              (prevList.length > 0 ? countCrossingsBetween(prevList, currList) : 0) +
+              (nextList.length > 0 ? countCrossingsBetween(currList, nextList) : 0);
+            if (after < before) {
+              swapped = true;
+            } else {
+              currList[k + 1] = currList[k];
+              currList[k] = tmp;
+            }
+          }
+          if (!swapped) break;
+        }
+      }
+
+      // Check whether ALL primary DAG entities already have collision-free previous positions
+      // AND belong to the exact same entity set & rank count (no newly added nodes or rank shifts)
+      let canReuseAllDagPositions =
+        previousLayout !== undefined &&
+        dagEntities.length > 0 &&
+        dagEntities.every((e) => previousLayout.has(e.id));
+
+      if (canReuseAllDagPositions && previousLayout) {
+        // Also ensure no entity from previousLayout was removed and current entities don't collide
+        const prevBoxes: LayoutBounds[] = [];
+        for (const ent of dagEntities) {
+          const pp = previousLayout.get(ent.id)!;
+          prevBoxes.push(deriveEntityBounds(ent, pp));
+        }
+        for (let i = 0; i < prevBoxes.length && canReuseAllDagPositions; i++) {
+          for (let j = i + 1; j < prevBoxes.length; j++) {
+            if (checkAABBCollision(prevBoxes[i], prevBoxes[j], 20)) {
+              canReuseAllDagPositions = false;
+              break;
+            }
+          }
+        }
+        // Check if previousLayout still respects current rank progression direction
+        if (canReuseAllDagPositions && distinctRanks.length >= 2) {
+          for (const rel of graph.relationships.values()) {
+            const src = resolveEntityId(rel.sourceEntityId);
+            const tgt = resolveEntityId(rel.targetEntityId);
+            if (backEdges.has(`${src}->${tgt}`)) continue;
+            const rSrc = ranks.get(src);
+            const rTgt = ranks.get(tgt);
+            if (rSrc !== undefined && rTgt !== undefined && rSrc < rTgt) {
+              const pS = previousLayout.get(src);
+              const pT = previousLayout.get(tgt);
+              if (pS && pT) {
+                const sBounds = deriveEntityBounds(
+                  dagEntities.find((e) => e.id === src)!,
+                  pS,
+                );
+                const tBounds = deriveEntityBounds(
+                  dagEntities.find((e) => e.id === tgt)!,
+                  pT,
+                );
+                // If an earlier step placed them on the wrong side or too close (<24px), force clean relayout
+                if (
+                  pT.x < pS.x + sBounds.width * 0.5 &&
+                  pT.y < pS.y + sBounds.height * 0.5
+                ) {
+                  canReuseAllDagPositions = false;
+                  break;
+                }
+                if (checkAABBCollision(sBounds, tBounds, 24)) {
+                  canReuseAllDagPositions = false;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (canReuseAllDagPositions && previousLayout) {
+        for (const ent of dagEntities) {
+          positions.set(ent.id, previousLayout.get(ent.id)!);
+        }
+        for (const hdr of [...tierHeaderBoxes, ...summaryBannerBoxes, ...legendSideBoxes]) {
+          if (previousLayout.has(hdr.id)) {
+            positions.set(hdr.id, previousLayout.get(hdr.id)!);
+          }
+        }
+      } else if (allAtRankZero && dagEntities.length > 4) {
+        // Balanced 2D Grid Layout adapts columns to available canvas aspect ratio
+        const targetCols = Math.max(
+          2,
+          Math.min(
+            5,
+            usableRegion.aspectRatio >= 1.35
+              ? Math.ceil(Math.sqrt(dagEntities.length * 1.4))
+              : Math.ceil(Math.sqrt(dagEntities.length)),
+          ),
+        );
+        const cellGapX = Math.max(44, Math.round(usableRegion.usableWidth * 0.035));
+        const cellGapY = Math.max(36, Math.round(usableRegion.usableHeight * 0.045));
+
+        const colWidths: number[] = new Array(targetCols).fill(120);
+        const rowHeights: number[] = [];
+
+        for (let i = 0; i < dagEntities.length; i++) {
+          const col = i % targetCols;
+          const row = Math.floor(i / targetCols);
+          const b = deriveEntityBounds(dagEntities[i]);
+          colWidths[col] = Math.max(colWidths[col], b.width);
+          rowHeights[row] = Math.max(rowHeights[row] ?? 0, b.height);
+        }
+
+        const bannerOffsetY =
+          summaryBannerBoxes.length > 0
+            ? summaryBannerBoxes.reduce(
+                (acc, bEnt) => acc + deriveEntityBounds(bEnt).height + 24,
+                0,
+              )
+            : 0;
+
+        for (let i = 0; i < dagEntities.length; i++) {
+          const ent = dagEntities[i];
+          const col = i % targetCols;
+          const row = Math.floor(i / targetCols);
           let x = origin.x;
           for (let c = 0; c < col; c++) {
             x += colWidths[c] + cellGapX;
           }
-          let y = origin.y;
+          let y = origin.y + bannerOffsetY;
           for (let r = 0; r < row; r++) {
             y += rowHeights[r] + cellGapY;
           }
           positions.set(ent.id, { x, y });
         }
-      }
-    } else if (graph.metadata?.readingDirection === "top_to_bottom") {
-      // Multi-Rank DAG Vertical Progression (Top to Bottom)
-      let currentY = origin.y;
+      } else {
+        // Analyze corridor edge density and inter-rank label widths for Dynamic Spacing Engine
+        let maxCorridorEdges = 0;
+        const corridorCounts = new Map<string, number>();
+        let maxInterRankLabelWidth = 0;
+        for (const rel of graph.relationships.values()) {
+          const src = resolveEntityId(rel.sourceEntityId);
+          const tgt = resolveEntityId(rel.targetEntityId);
+          const rSrc = ranks.get(src);
+          const rTgt = ranks.get(tgt);
+          if (rSrc !== undefined && rTgt !== undefined && rSrc !== rTgt) {
+            const key = `${Math.min(rSrc, rTgt)}-${Math.max(rSrc, rTgt)}`;
+            const cnt = (corridorCounts.get(key) ?? 0) + 1;
+            corridorCounts.set(key, cnt);
+            maxCorridorEdges = Math.max(maxCorridorEdges, cnt);
+            const lbl =
+              rel.label || (rel.properties?.label as string | undefined) || "";
+            if (lbl) {
+              maxInterRankLabelWidth = Math.max(
+                maxInterRankLabelWidth,
+                Math.min(180, lbl.length * 7.5 + 32),
+              );
+            }
+          }
+        }
 
-      // Calculate dynamic clearance based on edge labels between ranks
-      let maxInterRankLabelWidth = 0;
-      for (const rel of graph.relationships.values()) {
-        const src = resolveEntityId(rel.sourceEntityId);
-        const tgt = resolveEntityId(rel.targetEntityId);
-        const rSrc = ranks.get(src);
-        const rTgt = ranks.get(tgt);
-        if (rSrc !== undefined && rTgt !== undefined && rSrc !== rTgt) {
-          const lbl =
-            rel.label || (rel.properties?.label as string | undefined) || "";
-          if (lbl) {
-            maxInterRankLabelWidth = Math.max(
-              maxInterRankLabelWidth,
-              Math.min(220, lbl.length * 7.5 + 40),
+        const isVerticalSingleChain =
+          distinctRanks.length >= 5 &&
+          Array.from(rankGroups.values()).every((g) => g.length <= 1);
+        const explicitVerticalOnly =
+          explicitStrategy === "interaction" ||
+          explicitStrategy === "swimlane" ||
+          explicitStrategy === "memory";
+
+        const maxNodesInAnyRank = Math.max(
+          ...Array.from(rankGroups.values()).map((g) => g.length),
+          1,
+        );
+
+        // Adaptive canvas orientation: landscape viewports prefer left_to_right layered progression
+        // unless explicit vertical interaction/memory or strongly portrait viewport with manageable ranks
+        const preferVertical =
+          !isVerticalSingleChain &&
+          (explicitVerticalOnly ||
+            (graph.metadata?.readingDirection === "top_to_bottom" &&
+              usableRegion.aspectRatio < 1.05 &&
+              maxCorridorEdges < 4));
+
+        const bannerAllowanceY =
+          summaryBannerBoxes.length > 0
+            ? summaryBannerBoxes.reduce(
+                (acc, bEnt) => acc + deriveEntityBounds(bEnt).height + 32,
+                0,
+              )
+            : 0;
+        const tierHeaderAllowance = tierHeaderBoxes.length > 0 ? 64 : 0;
+
+        if (preferVertical) {
+          // Multi-Rank DAG Vertical Progression (Top to Bottom) with dedicated left header gutter
+          const maxHeaderW =
+            tierHeaderBoxes.length > 0
+              ? Math.max(...tierHeaderBoxes.map((h) => deriveEntityBounds(h).width), 130) + 36
+              : 0;
+          const dagStartX = origin.x + maxHeaderW;
+          let currentY = origin.y + bannerAllowanceY;
+
+          const rowGap = Math.max(
+            84,
+            Math.min(
+              180,
+              Math.max(
+                maxCorridorEdges * 18 + 48,
+                maxInterRankLabelWidth > 0 ? Math.round(maxInterRankLabelWidth * 0.45 + 64) : 84,
+              ),
+            ),
+          );
+          const colGap = Math.max(
+            56,
+            Math.min(
+              120,
+              Math.round((usableRegion.usableWidth - maxHeaderW) / Math.max(maxNodesInAnyRank, 2) * 0.3),
+            ),
+          );
+
+          const rankWidths = new Map<number, number>();
+          const rankMaxHeights = new Map<number, number>();
+
+          for (const [rank, ents] of rankGroups.entries()) {
+            let maxH = 50;
+            let totalW = 0;
+            for (let i = 0; i < ents.length; i++) {
+              const b = deriveEntityBounds(ents[i]);
+              maxH = Math.max(maxH, b.height);
+              totalW += b.width + (i > 0 ? colGap : 0);
+            }
+            rankMaxHeights.set(rank, maxH);
+            rankWidths.set(rank, totalW);
+          }
+
+          const maxOverallWidth = Math.max(...Array.from(rankWidths.values()), 160);
+          const targetAreaW = Math.max(maxOverallWidth, usableRegion.usableWidth - maxHeaderW - 40);
+          const centerX = dagStartX + targetAreaW / 2;
+
+          for (let rIdx = 0; rIdx < distinctRanks.length; rIdx++) {
+            const rank = distinctRanks[rIdx];
+            const ents = rankGroups.get(rank) ?? [];
+            const rowH = rankMaxHeights.get(rank) ?? 60;
+            const totalW = rankWidths.get(rank) ?? 140;
+            let currentX = Math.max(dagStartX, centerX - totalW / 2);
+
+            for (const ent of ents) {
+              const b = deriveEntityBounds(ent);
+              const nodeY = currentY + Math.round((rowH - b.height) / 2);
+              positions.set(ent.id, { x: Math.round(currentX), y: Math.round(nodeY) });
+              currentX += b.width + colGap;
+            }
+
+            // Place matching disconnected tier header cleanly in left gutter (zero node overlap)
+            if (rIdx < tierHeaderBoxes.length) {
+              const hdr = tierHeaderBoxes[rIdx];
+              const hb = deriveEntityBounds(hdr);
+              positions.set(hdr.id, {
+                x: origin.x,
+                y: Math.round(currentY + (rowH - hb.height) / 2),
+              });
+            }
+
+            currentY += rowH + rowGap;
+          }
+        } else {
+          // Adaptive Multi-Rank DAG / Layered Network (Left to Right)
+          const densityColGap = Math.max(
+            120,
+            Math.min(260, maxCorridorEdges * 22 + 80),
+            maxInterRankLabelWidth > 0 ? maxInterRankLabelWidth + 56 : 120,
+          );
+          const rankHeights = new Map<number, number>();
+          const rankMaxWidths = new Map<number, number>();
+
+          const rowGap = Math.max(
+            48,
+            Math.min(
+              112,
+              Math.round(
+                (usableRegion.usableHeight - tierHeaderAllowance - bannerAllowanceY) /
+                  Math.max(maxNodesInAnyRank * 2.1, 3),
+              ),
+            ),
+          );
+
+          for (const [rank, ents] of rankGroups.entries()) {
+            let maxW = 80;
+            let totalH = 0;
+            for (let i = 0; i < ents.length; i++) {
+              const b = deriveEntityBounds(ents[i]);
+              maxW = Math.max(maxW, b.width);
+              totalH += b.height + (i > 0 ? rowGap : 0);
+            }
+            rankMaxWidths.set(rank, maxW);
+            rankHeights.set(rank, totalH);
+          }
+
+          // Compute Adaptive ColGap expanding naturally into usable canvas width
+          const sumRankWidths = Array.from(rankMaxWidths.values()).reduce(
+            (s, w) => s + w,
+            0,
+          );
+          const gapSlots = Math.max(1, distinctRanks.length - 1);
+          const adaptiveCanvasGap = Math.round(
+            (usableRegion.usableWidth * 0.86 - sumRankWidths) / gapSlots,
+          );
+          const colGap = Math.max(
+            densityColGap,
+            Math.min(280, Number.isFinite(adaptiveCanvasGap) ? adaptiveCanvasGap : densityColGap),
+          );
+
+          const totalDagWidth = sumRankWidths + gapSlots * colGap;
+          let currentX = Math.max(
+            origin.x,
+            origin.x + Math.round((usableRegion.usableWidth - totalDagWidth) / 2),
+          );
+
+          const maxOverallHeight = Math.max(
+            ...Array.from(rankHeights.values()),
+            120,
+          );
+          const dagStartY = origin.y + bannerAllowanceY + tierHeaderAllowance;
+          const centerY =
+            dagStartY +
+            Math.max(
+              maxOverallHeight / 2,
+              Math.round(
+                (usableRegion.usableHeight - tierHeaderAllowance - bannerAllowanceY) / 2,
+              ),
             );
+
+          for (let rIdx = 0; rIdx < distinctRanks.length; rIdx++) {
+            const rank = distinctRanks[rIdx];
+            const ents = rankGroups.get(rank) ?? [];
+            const colW = rankMaxWidths.get(rank) ?? 120;
+            const totalH = rankHeights.get(rank) ?? 100;
+            let currentY = Math.max(dagStartY, Math.round(centerY - totalH / 2));
+            const colTopY = currentY;
+
+            for (const ent of ents) {
+              const b = deriveEntityBounds(ent);
+              const nodeX = currentX + Math.round((colW - b.width) / 2);
+              positions.set(ent.id, { x: Math.round(nodeX), y: Math.round(currentY) });
+              currentY += b.height + rowGap;
+            }
+
+            // Place matching tier header centered cleanly ABOVE its rank column
+            if (rIdx < tierHeaderBoxes.length) {
+              const hdr = tierHeaderBoxes[rIdx];
+              const hb = deriveEntityBounds(hdr);
+              positions.set(hdr.id, {
+                x: Math.round(currentX + (colW - hb.width) / 2),
+                y: Math.max(origin.y + bannerAllowanceY, colTopY - hb.height - 20),
+              });
+            }
+
+            currentX += colW + colGap;
           }
         }
       }
+    }
 
-      const rowGap = Math.max(
-        70,
-        maxInterRankLabelWidth > 0
-          ? Math.round(maxInterRankLabelWidth / 2 + 50)
-          : 70,
-      );
-      const colGap = 48;
-
-      const rankWidths = new Map<number, number>();
-      const rankMaxHeights = new Map<number, number>();
-
-      for (const [rank, ents] of rankGroups.entries()) {
-        let maxH = 50;
-        let totalW = 0;
-        for (let i = 0; i < ents.length; i++) {
-          const b = deriveEntityBounds(ents[i]);
-          maxH = Math.max(maxH, b.height);
-          totalW += b.width + (i > 0 ? colGap : 0);
-        }
-        rankMaxHeights.set(rank, maxH);
-        rankWidths.set(rank, totalW);
-      }
-
-      const maxOverallWidth = Math.max(...Array.from(rankWidths.values()), 160);
-      const centerX = origin.x + maxOverallWidth / 2;
-
-      for (const rank of distinctRanks) {
-        const ents = rankGroups.get(rank) ?? [];
-        const rowH = rankMaxHeights.get(rank) ?? 60;
-        const totalW = rankWidths.get(rank) ?? 140;
-        let currentX = Math.max(origin.x, centerX - totalW / 2);
-
-        for (const ent of ents) {
-          const b = deriveEntityBounds(ent);
-          const prevPos = previousLayout?.get(ent.id);
-          if (prevPos) {
-            positions.set(ent.id, prevPos);
-          } else {
-            const nodeY = currentY + Math.round((rowH - b.height) / 2);
-            positions.set(ent.id, { x: currentX, y: nodeY });
-          }
-          currentX += b.width + colGap;
-        }
-
-        currentY += rowH + rowGap;
-      }
-    } else {
-      // Multi-Rank DAG / Pipeline Layout (Left to Right)
-      let currentX = origin.x;
-
-      // Calculate dynamic clearance based on edge labels between ranks
-      let maxInterRankLabelWidth = 0;
-      for (const rel of graph.relationships.values()) {
-        const src = resolveEntityId(rel.sourceEntityId);
-        const tgt = resolveEntityId(rel.targetEntityId);
-        const rSrc = ranks.get(src);
-        const rTgt = ranks.get(tgt);
-        if (rSrc !== undefined && rTgt !== undefined && rSrc !== rTgt) {
-          const lbl =
-            rel.label || (rel.properties?.label as string | undefined) || "";
-          if (lbl) {
-            maxInterRankLabelWidth = Math.max(
-              maxInterRankLabelWidth,
-              Math.min(220, lbl.length * 7.5 + 40),
-            );
-          }
+    // Place summary/overview banners cleanly centered ABOVE the primary scene bounds
+    const currentBoxes: LayoutBounds[] = [];
+    for (const [id, pt] of positions.entries()) {
+      const ent = entityList.find((e) => e.id === id);
+      if (ent) currentBoxes.push(deriveEntityBounds(ent, pt));
+    }
+    const primarySceneBounds = computeSceneBounds(currentBoxes);
+    if (summaryBannerBoxes.length > 0) {
+      let bannerY = origin.y;
+      const dagCenterX =
+        primarySceneBounds.width > 0
+          ? primarySceneBounds.x + primarySceneBounds.width / 2
+          : origin.x + usableRegion.usableWidth / 2;
+      for (const banner of summaryBannerBoxes) {
+        if (!positions.has(banner.id)) {
+          const bb = deriveEntityBounds(banner);
+          const bx = Math.max(origin.x, Math.round(dagCenterX - bb.width / 2));
+          // Ensure banner sits strictly above primarySceneBounds if primary already reached origin.y
+          const safeBannerY =
+            primarySceneBounds.width > 0 &&
+            bannerY + bb.height + 24 > primarySceneBounds.y
+              ? Math.max(20, primarySceneBounds.y - bb.height - 28)
+              : bannerY;
+          positions.set(banner.id, { x: bx, y: safeBannerY });
+          bannerY += bb.height + 20;
         }
       }
+    }
 
-      const colGap = Math.max(
-        90,
-        maxInterRankLabelWidth > 0 ? maxInterRankLabelWidth + 56 : 100,
-      );
-      const rowGap = 36;
-
-      // Compute total height for each rank to vertically center groups
-      const rankHeights = new Map<number, number>();
-      const rankMaxWidths = new Map<number, number>();
-
-      for (const [rank, ents] of rankGroups.entries()) {
-        let maxW = 100;
-        let totalH = 0;
-        for (let i = 0; i < ents.length; i++) {
-          const b = deriveEntityBounds(ents[i]);
-          maxW = Math.max(maxW, b.width);
-          totalH += b.height + (i > 0 ? rowGap : 0);
-        }
-        rankMaxWidths.set(rank, maxW);
-        rankHeights.set(rank, totalH);
-      }
-
-      const maxOverallHeight = Math.max(
-        ...Array.from(rankHeights.values()),
-        120,
-      );
-      const centerY = origin.y + maxOverallHeight / 2;
-
-      for (const rank of distinctRanks) {
-        const ents = rankGroups.get(rank) ?? [];
-        const colW = rankMaxWidths.get(rank) ?? 140;
-        const totalH = rankHeights.get(rank) ?? 100;
-        let currentY = Math.max(origin.y, centerY - totalH / 2);
-
-        for (const ent of ents) {
-          const b = deriveEntityBounds(ent);
-          const prevPos = previousLayout?.get(ent.id);
-          if (prevPos) {
-            positions.set(ent.id, prevPos);
-          } else {
-            // Horizontally center node within column
-            const nodeX = currentX + Math.round((colW - b.width) / 2);
-            positions.set(ent.id, { x: nodeX, y: currentY });
-          }
-          currentY += b.height + rowGap;
-        }
-
-        currentX += colW + colGap;
-      }
+    // Place any leftover unplaced header/legend boxes cleanly outside the primary bounds
+    let sideCursorY = primarySceneBounds.y > 0 ? primarySceneBounds.y : origin.y;
+    const sideX =
+      primarySceneBounds.width > 0
+        ? primarySceneBounds.x + primarySceneBounds.width + 48
+        : origin.x;
+    for (const box of [...tierHeaderBoxes, ...legendSideBoxes]) {
+      if (!positions.has(box.id)) {
+        const b = deriveEntityBounds(box);
+        positions.set(box.id, { x: sideX, y: sideCursorY });
+        sideCursorY += b.height + 24;
       }
     }
   }
@@ -3173,13 +4657,20 @@ export function computeSceneGraphLayout(
   }
 
   for (const ann of annotations) {
+    const annBounds = deriveEntityBounds(ann);
     const prevPos = previousLayout?.get(ann.id);
     if (prevPos) {
-      positions.set(ann.id, prevPos);
-      continue;
+      const prevBox = { ...annBounds, x: prevPos.x, y: prevPos.y };
+      const collidesPrev = placedPrimaryBounds.some((obs) =>
+        checkAABBCollision(prevBox, obs, 12),
+      );
+      if (!collidesPrev) {
+        positions.set(ann.id, prevPos);
+        placedPrimaryBounds.push(prevBox);
+        continue;
+      }
     }
 
-    const annBounds = deriveEntityBounds(ann);
     const targetId = ann.properties?.targetEntityId as string | undefined;
     const targetEntity = targetId
       ? activeEntities.find(
@@ -3200,14 +4691,25 @@ export function computeSceneGraphLayout(
       positions.set(ann.id, bestPos);
       placedPrimaryBounds.push({ ...annBounds, x: bestPos.x, y: bestPos.y });
     } else {
-      // Place in top-right or lower-right region alongside scene
+      // Place cleanly alongside scene avoiding collisions
       const sceneB = computeSceneBounds(placedPrimaryBounds);
-      const annX = sceneB.width > 0 ? sceneB.x + sceneB.width + 40 : origin.x;
-      const annY = sceneB.y > 0 ? sceneB.y : origin.y;
-      positions.set(ann.id, { x: annX, y: annY });
-      placedPrimaryBounds.push({ ...annBounds, x: annX, y: annY });
+      const anchorB: LayoutBounds =
+        sceneB.width > 0
+          ? { x: sceneB.x + sceneB.width, y: sceneB.y, width: 1, height: 1 }
+          : { x: origin.x, y: origin.y, width: 1, height: 1 };
+      const bestPos = findBestAnnotationPosition(
+        anchorB,
+        annBounds,
+        placedPrimaryBounds,
+        "right_of",
+        32,
+      );
+      positions.set(ann.id, bestPos);
+      placedPrimaryBounds.push({ ...annBounds, x: bestPos.x, y: bestPos.y });
     }
   }
+
+  applyRelativePlacements(entityList, positions);
 
   // Collision resolution pass across all entities
   const collisionBoxes: CollisionBox[] = [];
@@ -3219,6 +4721,18 @@ export function computeSceneGraphLayout(
     const isAnn =
       entity.primitiveType === "Annotation" ||
       entity.primitiveType === "Callout";
+    const isUserPinned = Boolean(
+      entity.properties?.userPositioned || entity.properties?.fixed,
+    );
+    const priority = isUserPinned
+      ? 100
+      : isAnn
+      ? 1
+      : entity.semanticRole === "summary" || entity.semanticRole === "legend"
+      ? 3
+      : entity.semanticRole === "primary"
+      ? 10
+      : 6;
     const b = deriveEntityBounds(entity, pos);
     collisionBoxes.push({
       id: entity.id,
@@ -3226,8 +4740,8 @@ export function computeSceneGraphLayout(
       y: pos.y,
       width: b.width,
       height: b.height,
-      fixed: !isAnn,
-      priority: isAnn ? 1 : 10,
+      fixed: isUserPinned,
+      priority,
     });
   }
 
@@ -3496,7 +5010,7 @@ export function deriveEntityBounds(
       const baseDiameter = (entity.properties?.diameter as number) ?? 70;
       const label = entity.label || String(entity.value ?? "");
       if (label && label.length > 3) {
-        const tm = measureTextBounds(label, 14, 20);
+        const tm = measureTextBounds(label, TOKENS.TYPOGRAPHY.NodePrimary.fontSize, 20);
         w = Math.max(baseDiameter, tm.width + 24);
         h = Math.max(baseDiameter, tm.height + 20);
       } else {
@@ -3507,11 +5021,33 @@ export function deriveEntityBounds(
     }
     case "GraphNode": {
       const baseDiameter = (entity.properties?.diameter as number) ?? 60;
-      const label = entity.label || String(entity.value ?? "");
-      if (label && label.length > 3) {
-        const tm = measureTextBounds(label, 13, 20);
-        w = Math.max(baseDiameter, tm.width + 24);
-        h = Math.max(baseDiameter, tm.height + 20);
+      const rawLabel = String(entity.label || entity.value || "").trim();
+      const rawVal =
+        entity.value !== undefined && entity.value !== null
+          ? String(entity.value).trim()
+          : "";
+      const hasDistinctValue =
+        rawVal.length > 0 && rawVal.toLowerCase() !== rawLabel.toLowerCase();
+      const wrapped =
+        !rawLabel.includes("\n") && rawLabel.length > 16
+          ? rawLabel.replace(
+              /^(.{8,18}?(?:\s+|\/))(.+)$/,
+              (_, a, b) => `${a.trimEnd()}\n${b.trimStart()}`,
+            )
+          : rawLabel;
+      if (wrapped && (wrapped.length > 3 || hasDistinctValue)) {
+        const lines = wrapped.split("\n");
+        const maxCh = Math.max(...lines.map((l) => l.length), 0);
+        const fontSize = TOKENS.TYPOGRAPHY.NodePrimary.fontSize;
+        const estW = Math.ceil(maxCh * (fontSize * 0.62));
+        const estH = Math.ceil(Math.max(1, lines.length) * (fontSize * 1.35));
+        const d = Math.max(
+          baseDiameter,
+          estW + 28,
+          estH + (hasDistinctValue ? 38 : 24),
+        );
+        w = d;
+        h = d;
       } else {
         w = baseDiameter;
         h = baseDiameter;
@@ -3521,9 +5057,25 @@ export function deriveEntityBounds(
     case "Container":
     case "Box":
     case "Rectangle":
-    case "Group": {
-      w = (entity.properties?.width as number) ?? 200;
-      h = (entity.properties?.height as number) ?? 140;
+    case "Group":
+    case "Card":
+    case "Panel":
+    case "Cluster": {
+      const label = entity.label || String(entity.value ?? "");
+      const baseW = (entity.properties?.width as number) ?? (pType === "Cluster" ? 240 : 200);
+      const baseH = (entity.properties?.height as number) ?? (pType === "Cluster" ? 160 : 120);
+      if (label) {
+        const maxChars =
+          entity.semanticRole === "summary" || entity.semanticRole === "legend"
+            ? 52
+            : 34;
+        const dims = computeGenericEntityDimensions(label, baseW, baseH, maxChars);
+        w = dims.width;
+        h = dims.height;
+      } else {
+        w = baseW;
+        h = baseH;
+      }
       break;
     }
     case "ArrayCell":
@@ -3545,94 +5097,117 @@ export function deriveEntityBounds(
     case "Server":
     case "ServerNode":
     case "ServerEndpoint":
-      w = (entity.properties?.width as number) ?? 120;
-      h = (entity.properties?.height as number) ?? 60;
-      break;
     case "Actor":
-      w = (entity.properties?.width as number) ?? 110;
-      h = (entity.properties?.height as number) ?? 54;
-      break;
     case "Packet":
     case "Message":
     case "MessagePacket":
-      w = (entity.properties?.width as number) ?? 90;
-      h = (entity.properties?.height as number) ?? 36;
+    case "DatabaseNode":
+    case "StateNode":
+    case "ProcessNode":
+    case "MemoryBlock":
+    case "Ray":
+    case "TrajectoryRay":
+    case "Medium":
+    case "Boundary":
+    case "Decision":
+    case "DecisionNode":
+    case "ConditionNode":
+    case "EquationBlock":
+    case "FunctionNode":
+    case "ReturnValue":
+    case "BaseCase":
+    case "Request":
+    case "Response":
+    case "Connection":
+    case "Record":
+    case "TableRecord":
+    case "Header":
+    case "Cell":
+    case "StepInfo":
+    case "Label":
+    case "Pointer":
+    case "Reference": {
+      const defaultDims: Record<string, [number, number]> = {
+        Client: [120, 60],
+        ClientNode: [120, 60],
+        ClientEndpoint: [120, 60],
+        Server: [120, 60],
+        ServerNode: [120, 60],
+        ServerEndpoint: [120, 60],
+        Actor: [110, 54],
+        Packet: [90, 36],
+        Message: [90, 36],
+        MessagePacket: [90, 36],
+        DatabaseNode: [130, 70],
+        StateNode: [90, 50],
+        ProcessNode: [130, 50],
+        MemoryBlock: [120, 40],
+        Ray: [160, 36],
+        TrajectoryRay: [160, 36],
+        Medium: [220, 140],
+        Boundary: [180, 32],
+        Decision: [100, 70],
+        DecisionNode: [100, 70],
+        ConditionNode: [110, 70],
+        EquationBlock: [160, 44],
+        FunctionNode: [140, 54],
+        ReturnValue: [110, 40],
+        BaseCase: [110, 40],
+        Request: [100, 40],
+        Response: [100, 40],
+        Connection: [100, 40],
+        Record: [140, 36],
+        TableRecord: [140, 36],
+        Header: [140, 32],
+        Cell: [60, 36],
+        StepInfo: [120, 32],
+        Label: [120, 32],
+        Pointer: [70, 32],
+        Reference: [70, 32],
+      };
+      const [defW, defH] = defaultDims[pType] ?? [120, 60];
+      const baseW = (entity.properties?.width as number) ?? defW;
+      const baseH = (entity.properties?.height as number) ?? defH;
+      const label = entity.label || String(entity.value ?? "");
+      if (label) {
+        const maxChars =
+          entity.semanticRole === "summary" || entity.semanticRole === "legend"
+            ? 52
+            : 34;
+        const dims = computeGenericEntityDimensions(label, baseW, baseH, maxChars);
+        w = dims.width;
+        h = dims.height;
+      } else {
+        w = baseW;
+        h = baseH;
+      }
       break;
-    case "Table": {
+    }
+    case "Table":
+    case "TablePrimitive":
+    case "table": {
       const tb = computeTableEntityBounds(entity);
       w = (entity.properties?.width as number) ?? tb.width;
       h = (entity.properties?.height as number) ?? tb.height;
       break;
     }
-    case "DatabaseNode":
-      w = (entity.properties?.width as number) ?? 140;
-      h = (entity.properties?.height as number) ?? 70;
-      break;
-    case "StateNode":
-      w = (entity.properties?.width as number) ?? 90;
-      h = (entity.properties?.height as number) ?? 50;
-      break;
-    case "ProcessNode":
-      w = (entity.properties?.width as number) ?? 130;
-      h = (entity.properties?.height as number) ?? 56;
-      break;
-    case "MemoryBlock":
-      w = (entity.properties?.width as number) ?? 120;
-      h = (entity.properties?.height as number) ?? 48;
-      break;
-    case "Ray":
-    case "TrajectoryRay":
-      w = (entity.properties?.width as number) ?? 160;
-      h = (entity.properties?.height as number) ?? 40;
-      break;
-    case "Medium":
-      w = (entity.properties?.width as number) ?? 220;
-      h = (entity.properties?.height as number) ?? 140;
-      break;
-    case "Boundary":
-      w = (entity.properties?.width as number) ?? 180;
-      h = (entity.properties?.height as number) ?? 32;
-      break;
-    case "Decision":
-    case "DecisionNode":
-      w = (entity.properties?.width as number) ?? 100;
-      h = (entity.properties?.height as number) ?? 70;
-      break;
     case "CircleNode": {
       const diameter = (entity.properties?.diameter as number) ?? 70;
-      w = diameter;
-      h = diameter;
+      const label = entity.label || String(entity.value ?? "");
+      if (label) {
+        const dims = computeGenericEntityDimensions(label, diameter, diameter, 24);
+        w = dims.width;
+        h = dims.height;
+      } else {
+        w = diameter;
+        h = diameter;
+      }
       break;
     }
     case "QueueItem":
-      w = (entity.properties?.width as number) ?? 60;
-      h = (entity.properties?.height as number) ?? 40;
-      break;
-    case "EquationBlock":
-      w = (entity.properties?.width as number) ?? 160;
-      h = (entity.properties?.height as number) ?? 44;
-      break;
-    case "Card":
-    case "Panel":
-      w = (entity.properties?.width as number) ?? 200;
-      h = (entity.properties?.height as number) ?? 120;
-      break;
-    case "Cluster":
-      w = (entity.properties?.width as number) ?? 240;
-      h = (entity.properties?.height as number) ?? 160;
-      break;
-    case "Record":
-    case "TableRecord":
-      w = (entity.properties?.width as number) ?? 140;
-      h = (entity.properties?.height as number) ?? 36;
-      break;
-    case "Header":
-      w = (entity.properties?.width as number) ?? 140;
-      h = (entity.properties?.height as number) ?? 32;
-      break;
-    case "Cell":
-      w = (entity.properties?.width as number) ?? 60;
-      h = (entity.properties?.height as number) ?? 36;
+    case "QueueElement":
+      w = (entity.properties?.width as number) ?? 64;
+      h = (entity.properties?.height as number) ?? 64;
       break;
     case "Annotation":
     case "Callout": {
@@ -3646,15 +5221,141 @@ export function deriveEntityBounds(
       h = b.height;
       break;
     }
-    default: {
+    case "Swimlane": {
+      const lanes = (entity.properties?.lanes as unknown[]) || ["L1", "L2", "L3"];
+      const isVertical = entity.properties?.orientation === "vertical";
+      w = (entity.properties?.width as number) ?? (isVertical ? lanes.length * 210 : 560);
+      h = (entity.properties?.height as number) ?? (isVertical ? 412 : lanes.length * 130 + 32);
+      break;
+    }
+    case "Timeline": {
+      const items = (entity.properties?.items as unknown[]) || [1, 2, 3];
+      const isVertical = entity.properties?.variant === "timeline_vertical";
+      w = (entity.properties?.width as number) ?? (isVertical ? 320 : items.length * 165 + 40);
+      h = (entity.properties?.height as number) ?? (isVertical ? items.length * 96 + 48 : 140);
+      break;
+    }
+    case "Shape":
+    case "FlowchartNode": {
+      const baseW = (entity.properties?.width as number) ?? 150;
+      const baseH = (entity.properties?.height as number) ?? 78;
       const label = entity.label || String(entity.value ?? "");
       if (label) {
-        const tm = measureTextBounds(label, 14, 28);
-        w = Math.min(260, Math.max(100, tm.width + 36));
-        h = Math.max(52, tm.height + 24);
+        const dims = computeGenericEntityDimensions(label, baseW, baseH, 30);
+        w = dims.width;
+        h = dims.height;
       } else {
-        w = 120;
-        h = 56;
+        w = baseW;
+        h = baseH;
+      }
+      break;
+    }
+    default: {
+      const regDef =
+        (typeof pType === "string" && VisualElementRegistry.get(pType)) ||
+        (typeof entity.properties?.elementType === "string" &&
+          VisualElementRegistry.get(entity.properties.elementType));
+      if (regDef) {
+        if (regDef.renderKind === "table") {
+          const tb = computeTableEntityBounds(entity);
+          w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, tb.width);
+          h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, tb.height);
+        } else if (regDef.renderKind === "timeline") {
+          const items = (entity.properties?.items as unknown[]) || [1, 2, 3];
+          const isVertical = regDef.type === "timeline_vertical";
+          w = (entity.properties?.width as number) ?? (isVertical ? regDef.defaultDimensions.width : Math.max(regDef.defaultDimensions.width, items.length * 165 + 40));
+          h = (entity.properties?.height as number) ?? (isVertical ? Math.max(regDef.defaultDimensions.height, items.length * 96 + 48) : regDef.defaultDimensions.height);
+        } else if (regDef.renderKind === "swimlane") {
+          const lanes = (entity.properties?.lanes as unknown[]) || ["L1", "L2", "L3"];
+          const isVertical = regDef.type === "swimlane_vertical";
+          w = (entity.properties?.width as number) ?? (isVertical ? Math.max(regDef.defaultDimensions.width, lanes.length * 210) : regDef.defaultDimensions.width);
+          h = (entity.properties?.height as number) ?? (isVertical ? regDef.defaultDimensions.height : Math.max(regDef.defaultDimensions.height, lanes.length * 130 + 32));
+        } else if (regDef.renderKind === "mind_map") {
+          const nodes = (entity.properties?.nodes as any[]) || [];
+          const maxLblLen = Math.max(
+            14,
+            ...nodes.map((n) => String(n?.label || n?.title || n || "").length),
+          );
+          const count = Math.max(1, nodes.length);
+          const nodeWEst = Math.min(260, Math.max(126, Math.round(Math.min(maxLblLen, 22) * 7.5 + 28)));
+          const estW = Math.max(regDef.defaultDimensions.width, nodeWEst * 2 + 170);
+          const estH = Math.max(regDef.defaultDimensions.height, Math.ceil(count / 2) * 74 + 120);
+          w = (entity.properties?.width as number) ?? estW;
+          h = (entity.properties?.height as number) ?? estH;
+        } else if (regDef.renderKind === "hierarchy") {
+          const nodes = (entity.properties?.nodes as any[]) || [];
+          const maxLblLen = Math.max(12, ...nodes.map((n) => String(n?.label || n?.title || n || "").length));
+          const leafEst = Math.max(2, Math.ceil(nodes.length * 0.65));
+          const nodeWEst = Math.min(240, Math.max(128, Math.round(Math.min(maxLblLen, 22) * 7.5 + 26)));
+          w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, leafEst * (nodeWEst + 32) + 48);
+          h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, Math.max(2, Math.ceil(Math.log2(nodes.length + 1))) * 96 + 48);
+        } else if (regDef.renderKind === "relationship") {
+          const nodes = (entity.properties?.nodes as any[]) || [];
+          const maxLblLen = Math.max(12, ...nodes.map((n) => String(n?.label || n?.title || n || "").length));
+          const nodeWEst = Math.min(240, Math.max(120, Math.round(Math.min(maxLblLen, 22) * 7.5 + 26)));
+          const ringR = Math.max(135, Math.ceil((Math.max(3, nodes.length) * (nodeWEst + 48)) / (2 * Math.PI)));
+          w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, Math.round(ringR * 2 + nodeWEst + 64));
+          h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, Math.round(ringR * 1.44 + 110));
+        } else if (regDef.renderKind === "comparison") {
+          const leftItems = (entity.properties?.leftItems as any[]) || [];
+          const rightItems = (entity.properties?.rightItems as any[]) || [];
+          const sims = (entity.properties?.similarities as any[]) || [];
+          const maxChars = Math.max(
+            24,
+            ...leftItems.map((i) => String(i || "").length + 2),
+            ...rightItems.map((i) => String(i || "").length + 2),
+          );
+          const sideW = Math.max(196, Math.min(320, Math.round(Math.min(maxChars, 32) * 7.2 + 28)));
+          const lines = Math.max(leftItems.length + 1, rightItems.length + 1, 3);
+          const sideH = Math.max(120, Math.round(lines * 20 + 24));
+          w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, sideW * 2 + 44);
+          h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, 42 + sideH + (sims.length > 0 ? 36 : 20));
+        } else if (regDef.renderKind === "decision") {
+          const branches = (entity.properties?.branches as any[]) || [1, 2];
+          w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, branches.length * 165 + 48);
+          h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, 240);
+        } else if (regDef.renderKind === "cycle") {
+          const nodes = (entity.properties?.nodes as any[]) || [1, 2, 3];
+          const maxLblLen = Math.max(10, ...nodes.map((n) => String(n?.label || n?.title || n || "").length));
+          const nodeWEst = Math.min(220, Math.max(108, Math.round(Math.min(maxLblLen, 18) * 7.5 + 26)));
+          const ringR = Math.max(115, Math.ceil((Math.max(3, nodes.length) * (nodeWEst + 48)) / (2 * Math.PI)));
+          w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, Math.round(ringR * 2 + nodeWEst + 64));
+          h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, Math.round(ringR * 1.68 + 130));
+        } else if (regDef.renderKind === "science") {
+          const labels = (entity.properties?.labels as any[]) || [];
+          const atoms = (entity.properties?.atoms as any[]) || [];
+          const comps = (entity.properties?.components as any[]) || [];
+          if (regDef.type === "science_bio_cell") {
+            const maxLbl = Math.max(14, ...labels.map((l) => String(l || "").length));
+            w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, Math.min(460, 220 + maxLbl * 7));
+            h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, Math.max(220, 96 + labels.length * 36));
+          } else if (atoms.length > 0 || comps.length > 0) {
+            w = (entity.properties?.width as number) ?? Math.max(regDef.defaultDimensions.width, 320);
+            h = (entity.properties?.height as number) ?? Math.max(regDef.defaultDimensions.height, 220);
+          } else {
+            w = (entity.properties?.width as number) ?? regDef.defaultDimensions.width;
+            h = (entity.properties?.height as number) ?? regDef.defaultDimensions.height;
+          }
+        } else {
+          w = (entity.properties?.width as number) ?? regDef.defaultDimensions.width;
+          h = (entity.properties?.height as number) ?? regDef.defaultDimensions.height;
+        }
+        break;
+      }
+      const label = entity.label || String(entity.value ?? "");
+      const maxChars =
+        entity.semanticRole === "summary" || entity.semanticRole === "legend"
+          ? 52
+          : 34;
+      const baseW = (entity.properties?.width as number) ?? 140;
+      const baseH = (entity.properties?.height as number) ?? 64;
+      if (label) {
+        const dims = computeGenericEntityDimensions(label, baseW, baseH, maxChars);
+        w = dims.width;
+        h = dims.height;
+      } else {
+        w = baseW;
+        h = baseH;
       }
       break;
     }
@@ -3779,8 +5480,69 @@ export function checkAABBCollision(
   );
 }
 
+class SpatialGridIndex {
+  private readonly cellSize: number;
+  private readonly buckets = new Map<string, Set<number>>();
+
+  constructor(cellSize = 180) {
+    this.cellSize = cellSize;
+  }
+
+  private key(cx: number, cy: number): string {
+    return `${cx}:${cy}`;
+  }
+
+  private range(box: LayoutBounds, margin: number): [number, number, number, number] {
+    const minCx = Math.floor((box.x - margin) / this.cellSize);
+    const maxCx = Math.floor((box.x + box.width + margin) / this.cellSize);
+    const minCy = Math.floor((box.y - margin) / this.cellSize);
+    const maxCy = Math.floor((box.y + box.height + margin) / this.cellSize);
+    return [minCx, maxCx, minCy, maxCy];
+  }
+
+  insert(index: number, box: LayoutBounds, margin: number): void {
+    const [minCx, maxCx, minCy, maxCy] = this.range(box, margin);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const k = this.key(cx, cy);
+        let set = this.buckets.get(k);
+        if (!set) {
+          set = new Set<number>();
+          this.buckets.set(k, set);
+        }
+        set.add(index);
+      }
+    }
+  }
+
+  remove(index: number, box: LayoutBounds, margin: number): void {
+    const [minCx, maxCx, minCy, maxCy] = this.range(box, margin);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const set = this.buckets.get(this.key(cx, cy));
+        if (set) set.delete(index);
+      }
+    }
+  }
+
+  query(box: LayoutBounds, margin: number): number[] {
+    const [minCx, maxCx, minCy, maxCy] = this.range(box, margin);
+    const seen = new Set<number>();
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const set = this.buckets.get(this.key(cx, cy));
+        if (set) {
+          for (const idx of set) seen.add(idx);
+        }
+      }
+    }
+    return Array.from(seen);
+  }
+}
+
 /**
- * Resolves layout collisions by shifting colliding non-fixed items with semantic clearance.
+ * Resolves layout collisions by shifting colliding non-fixed items with semantic clearance
+ * using a uniform SpatialGridIndex broad-phase and minimum-displacement resolution.
  */
 export function resolveLayoutCollisions(
   boxes: CollisionBox[],
@@ -3800,32 +5562,88 @@ export function resolveLayoutCollisions(
     return (b.priority ?? 0) - (a.priority ?? 0);
   });
 
-  const maxPasses = 5;
+  const grid = new SpatialGridIndex(Math.max(160, clearance * 4));
+  for (let i = 0; i < currentBoxes.length; i++) {
+    grid.insert(i, currentBoxes[i], clearance);
+  }
+
+  const maxPasses = 24;
   for (let pass = 0; pass < maxPasses; pass++) {
     let hadCollision = false;
 
     for (let i = 0; i < currentBoxes.length; i++) {
-      for (let j = i + 1; j < currentBoxes.length; j++) {
-        const boxA = currentBoxes[i];
+      const boxA = currentBoxes[i];
+      const neighbors = grid.query(boxA, clearance);
+
+      for (const j of neighbors) {
+        if (j <= i) continue;
         const boxB = currentBoxes[j];
+        if (boxA.fixed && boxB.fixed) continue;
 
         if (checkAABBCollision(boxA, boxB, clearance)) {
           hadCollision = true;
-          // Target box is non-fixed
-          const targetBox = boxB.fixed && !boxA.fixed ? boxA : boxB;
-          const anchorBox = targetBox === boxB ? boxA : boxB;
+          const targetIdx = boxB.fixed && !boxA.fixed ? i : j;
+          const targetBox = currentBoxes[targetIdx];
+          const anchorBox = targetIdx === j ? boxA : boxB;
 
-          // Displace primarily vertically downwards or horizontally to the right
-          const overlapY =
-            anchorBox.y + anchorBox.height + clearance - targetBox.y;
-          const overlapX =
-            anchorBox.x + anchorBox.width + clearance - targetBox.x;
+          const candMoves: Array<{ x: number; y: number; dist: number }> = [
+            {
+              x: targetBox.x,
+              y: anchorBox.y + anchorBox.height + clearance,
+              dist: Math.abs(anchorBox.y + anchorBox.height + clearance - targetBox.y),
+            },
+            {
+              x: anchorBox.x + anchorBox.width + clearance,
+              y: targetBox.y,
+              dist: Math.abs(anchorBox.x + anchorBox.width + clearance - targetBox.x),
+            },
+            {
+              x: targetBox.x,
+              y: anchorBox.y - targetBox.height - clearance,
+              dist: Math.abs(anchorBox.y - targetBox.height - clearance - targetBox.y),
+            },
+            {
+              x: anchorBox.x - targetBox.width - clearance,
+              y: targetBox.y,
+              dist: Math.abs(anchorBox.x - targetBox.width - clearance - targetBox.x),
+            },
+          ].filter((m) => m.x >= 20 && m.y >= 20);
 
-          if (Math.abs(overlapY) <= Math.abs(overlapX)) {
-            targetBox.y = anchorBox.y + anchorBox.height + clearance;
-          } else {
-            targetBox.x = anchorBox.x + anchorBox.width + clearance;
+          let nextX = targetBox.x;
+          let nextY = anchorBox.y + anchorBox.height + clearance;
+
+          if (candMoves.length > 0) {
+            let bestMove = candMoves[0];
+            let bestScore = Infinity;
+            for (const m of candMoves) {
+              const probe: LayoutBounds = {
+                x: m.x,
+                y: m.y,
+                width: targetBox.width,
+                height: targetBox.height,
+              };
+              let hitCount = 0;
+              const probeNeighbors = grid.query(probe, clearance);
+              for (const k of probeNeighbors) {
+                if (k === targetIdx) continue;
+                if (checkAABBCollision(probe, currentBoxes[k], clearance)) {
+                  hitCount++;
+                }
+              }
+              const score = hitCount * 100000 + m.dist;
+              if (score < bestScore) {
+                bestScore = score;
+                bestMove = m;
+              }
+            }
+            nextX = bestMove.x;
+            nextY = bestMove.y;
           }
+
+          grid.remove(targetIdx, targetBox, clearance);
+          targetBox.x = nextX;
+          targetBox.y = nextY;
+          grid.insert(targetIdx, targetBox, clearance);
         }
       }
     }

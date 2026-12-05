@@ -379,6 +379,21 @@ export interface CreateDividerAction {
   style?: Pick<BaseStyleOptions, "color" | "strokeStyle">;
 }
 
+export interface CreateVisualElementAction {
+  type: "create_visual_element";
+  id: string;
+  elementType: string;
+  label?: string;
+  title?: string;
+  properties?: Record<string, unknown>;
+  position?: {
+    placement?: LayoutPlacement;
+    relativeTo?: string;
+    align?: LayoutAlignment;
+  };
+  style?: BaseStyleOptions;
+}
+
 export type VisualAction =
   | CreateBoxAction
   | CreateTextAction
@@ -397,7 +412,8 @@ export type VisualAction =
   | CreateGraphAction
   | CreateMatrixAction
   | CreateExplanationBlockAction
-  | CreateDividerAction;
+  | CreateDividerAction
+  | CreateVisualElementAction;
 
 export type VisualActionType = VisualAction["type"];
 

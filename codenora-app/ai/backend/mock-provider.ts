@@ -9,6 +9,7 @@
 import type { TeachingProvider } from "./teaching-provider";
 import type { TeachingRequest, TeachingResponse } from "../teaching-contract";
 import type { VisualAction, TeachingStep } from "../visual-dsl";
+import { composeConceptVisualization } from "../composition/ai-composition-engine";
 
 export interface MockTeachingProviderOptions {
   simulateDelayMs?: number;
@@ -354,8 +355,13 @@ export class MockTeachingProvider implements TeachingProvider {
 
     const lower = request.prompt.toLowerCase();
 
-    // 0. Follow-up: Target 60 in binary search
-    if (lower.includes("60")) {
+    // 0. Follow-up: Target 60 in binary search (never hijack AVL/sorting/other prompts containing "60")
+    if (
+      lower.includes("60") &&
+      !lower.includes("avl") &&
+      !lower.includes("sort") &&
+      (lower.includes("search") || lower.includes("target") || (request.context?.existingAIElements?.length ?? 0) > 0)
+    ) {
       const visual_actions: VisualAction[] = [
         // Highlight eliminated left half
         {
@@ -468,11 +474,26 @@ export class MockTeachingProvider implements TeachingProvider {
       };
     }
 
-    // 1. AVL Tree Rotations (all 4 cases)
+    // 1. AVL Tree Insertions & Rotations (supports custom multi-node sequences e.g. 13 insertions)
     if (
       lower.includes("avl") ||
       (lower.includes("rotation") && lower.includes("tree"))
     ) {
+      const numericMatches = request.prompt.match(/-?\d+/g);
+      const allNums = numericMatches ? numericMatches.map((n) => parseInt(n, 10)) : [];
+      // Skip leading count prefix like "13 insertions: 50, 25, ..." if followed by an explicit list
+      const hasCountPrefix =
+        /\b\d+\s+(?:insertions?|nodes?|elements?|keys?|values?)\s*:/i.test(request.prompt) &&
+        allNums.length > 2;
+      const customValues = Array.from(
+        new Set(hasCountPrefix ? allNums.slice(1) : allNums),
+      );
+
+      // If prompt specifies 2+ explicit values (e.g. 13 AVL insertions), build exact AVL sequence
+      if (customValues.length >= 2) {
+        return this.buildDynamicAvlLesson(customValues);
+      }
+
       const steps = this.getAVLSteps();
       return {
         topic: "AVL Tree Rotations (All 4 Cases)",
@@ -485,6 +506,172 @@ export class MockTeachingProvider implements TeachingProvider {
           "Case 2 (RR): Single Left Rotation about unbalanced node.",
           "Case 3 (LR): Double Rotation — Left rotate child, then Right rotate root.",
           "Case 4 (RL): Double Rotation — Right rotate child, then Left rotate root.",
+        ],
+      };
+    }
+
+    // 1.5. Bubble Sort (deterministic, exact step-by-step tracking)
+    if (lower.includes("bubble sort") || lower.includes("bubblesort")) {
+      const initialValues = [5, 3, 8, 4, 2];
+      const working = [...initialValues];
+      const n = working.length;
+      const buildArrayAction = (
+        arr: number[],
+        highlights: Record<number, "warning" | "accent" | "found"> = {},
+      ) => ({
+        type: "create_array" as const,
+        id: "arr",
+        label: "Bubble Sort Array",
+        elements: arr.map((val, idx) => ({
+          value: val,
+          highlight: highlights[idx],
+        })),
+      });
+
+      const initialScene: any[] = [
+        buildArrayAction(working),
+        {
+          type: "annotate_pointer",
+          id: "ptr-j",
+          target: "arr-0",
+          label: "j=0",
+          placement: "above",
+          color: "warning",
+        },
+        {
+          type: "annotate_pointer",
+          id: "ptr-j1",
+          target: "arr-1",
+          label: "j+1=1",
+          placement: "below",
+          color: "accent",
+        },
+      ];
+
+      const transformations: any[] = [];
+      let stepCounter = 1;
+      let totalComparisons = 0;
+      let totalSwaps = 0;
+      const settledIndices = new Set<number>();
+
+      for (let pass = 0; pass < n - 1; pass++) {
+        let swappedInPass = false;
+        for (let j = 0; j < n - 1 - pass; j++) {
+          totalComparisons++;
+          const valA = working[j];
+          const valB = working[j + 1];
+          const shouldSwap = valA > valB;
+
+          const compareHighlights: Record<number, "warning" | "accent" | "found"> = {};
+          settledIndices.forEach((idx) => {
+            compareHighlights[idx] = "found";
+          });
+          compareHighlights[j] = "warning";
+          compareHighlights[j + 1] = "warning";
+
+          transformations.push({
+            id: `step-${stepCounter++}`,
+            title: `Pass ${pass + 1}: Compare arr[${j}]=${valA} & arr[${j + 1}]=${valB}`,
+            explanation: shouldSwap
+              ? `Compare arr[${j}] (${valA}) and arr[${j + 1}] (${valB}). Since ${valA} > ${valB}, we swap them.`
+              : `Compare arr[${j}] (${valA}) and arr[${j + 1}] (${valB}). Since ${valA} <= ${valB}, no swap is needed.`,
+            calculations: `Pass ${pass + 1} | Comparisons: ${totalComparisons} | Swaps: ${totalSwaps}`,
+            operations: [
+              buildArrayAction([...working], compareHighlights),
+              {
+                type: "annotate_pointer",
+                id: "ptr-j",
+                target: `arr-${j}`,
+                label: `j=${j}`,
+                placement: "above",
+                color: "warning",
+              },
+              {
+                type: "annotate_pointer",
+                id: "ptr-j1",
+                target: `arr-${j + 1}`,
+                label: `j+1=${j + 1}`,
+                placement: "below",
+                color: "accent",
+              },
+            ],
+          });
+
+          if (shouldSwap) {
+            working[j] = valB;
+            working[j + 1] = valA;
+            totalSwaps++;
+            swappedInPass = true;
+
+            const swapHighlights: Record<number, "warning" | "accent" | "found"> = {};
+            settledIndices.forEach((idx) => {
+              swapHighlights[idx] = "found";
+            });
+            swapHighlights[j] = "accent";
+            swapHighlights[j + 1] = "accent";
+
+            transformations.push({
+              id: `step-${stepCounter++}`,
+              title: `Pass ${pass + 1}: Swap ${valA} and ${valB}`,
+              explanation: `Swapped index ${j} and ${j + 1}. Array is now [${working.join(", ")}].`,
+              calculations: `Pass ${pass + 1} | Comparisons: ${totalComparisons} | Swaps: ${totalSwaps}`,
+              operations: [
+                buildArrayAction([...working], swapHighlights),
+                {
+                  type: "annotate_pointer",
+                  id: "ptr-j",
+                  target: `arr-${j}`,
+                  label: `j=${j}`,
+                  placement: "above",
+                  color: "accent",
+                },
+                {
+                  type: "annotate_pointer",
+                  id: "ptr-j1",
+                  target: `arr-${j + 1}`,
+                  label: `j+1=${j + 1}`,
+                  placement: "below",
+                  color: "accent",
+                },
+              ],
+            });
+          }
+        }
+        settledIndices.add(n - 1 - pass);
+        if (!swappedInPass) {
+          break;
+        }
+      }
+
+      const finalHighlights: Record<number, "warning" | "accent" | "found"> = {};
+      for (let k = 0; k < n; k++) {
+        finalHighlights[k] = "found";
+      }
+      transformations.push({
+        id: `step-${stepCounter}`,
+        title: "Sorted Array Complete",
+        explanation: `Bubble Sort finished! Final sorted array: [${working.join(", ")}]. Time Complexity: O(n²) worst/average, O(n) best; Space Complexity: O(1).`,
+        calculations: `Sorted [${working.join(", ")}] | Total Comparisons: ${totalComparisons} | Total Swaps: ${totalSwaps} | Time: O(n²), Space: O(1)`,
+        operations: [buildArrayAction([...working], finalHighlights)],
+      });
+
+      return {
+        topic: "Bubble Sort",
+        message: `Bubble Sort repeatedly compares adjacent elements and swaps them if they are out of order, bubbling the largest unsorted element to the end of the array on each pass. Initial: [${initialValues.join(", ")}] -> Sorted: [${working.join(", ")}].`,
+        visual_actions: initialScene,
+        visualLesson: {
+          id: `lesson-bubble-sort-${Date.now()}`,
+          title: "Bubble Sort",
+          concept: "bubble_sort",
+          initialScene,
+          transformations,
+          capabilities: ["explain", "code", "analyze", "practice"],
+        },
+        explanation_steps: [
+          `Start with unsorted array [${initialValues.join(", ")}].`,
+          "Compare adjacent pairs arr[j] and arr[j+1] from left to right.",
+          "Swap whenever arr[j] > arr[j+1] so larger values bubble to the right.",
+          `After ${totalComparisons} comparisons and ${totalSwaps} swaps, array is sorted: [${working.join(", ")}].`,
         ],
       };
     }
@@ -771,94 +958,199 @@ export class MockTeachingProvider implements TeachingProvider {
       };
     }
 
-    // 5. Generic Fallback
-    const visual_actions: VisualAction[] = [
-      {
-        type: "create_box",
-        id: "concept-root",
-        label: request.prompt.slice(0, 30),
-        role: "generic",
-        style: { color: "accent", size: "md" },
-      },
-      {
-        type: "create_box",
-        id: "concept-detail-a",
-        label: "Component 1",
-        role: "generic",
-        position: {
-          relativeTo: "concept-root",
-          placement: "below",
-          align: "start",
-        },
-        style: { color: "primary", size: "sm" },
-      },
-      {
-        type: "create_box",
-        id: "concept-detail-b",
-        label: "Component 2",
-        role: "generic",
-        position: { relativeTo: "concept-detail-a", placement: "right_of" },
-        style: { color: "success", size: "sm" },
-      },
-      {
-        type: "create_arrow",
-        id: "concept-arrow-a",
-        from: "concept-root",
-        to: "concept-detail-a",
-        direction: "forward",
-      },
-      {
-        type: "create_arrow",
-        id: "concept-arrow-b",
-        from: "concept-root",
-        to: "concept-detail-b",
-        direction: "forward",
-      },
-    ];
-
+    // 5. Phase IV AI-Native Visual Composition Fallback for arbitrary concepts
+    const composed = composeConceptVisualization({ question: request.prompt });
+    const topicTitle = composed.lesson.topic || composed.lesson.title || request.prompt;
     return {
-      message: `Here is a visual conceptual breakdown for "${request.prompt}". The visual diagram shows the core components and relational linkages.`,
-      visual_actions,
+      topic: topicTitle,
+      message: `Visualizing "${topicTitle}" using ${composed.selection.primary.definition.displayName}.`,
+      visual_actions: composed.lesson.initialScene,
       visualLesson: {
-        id: `lesson-${Date.now()}`,
-        title: request.prompt,
-        initialScene: visual_actions,
-        transformations: [
-          {
-            id: "step-1",
-            title: "Component Interaction & Flow",
-            explanation: `Initial excitation and signaling between the core entities for "${request.prompt}".`,
-            operations: [
-              {
-                type: "highlight",
-                target: "concept-detail-a",
-                color: "primary",
-                message: "Active processing state",
-              },
-            ],
-          },
-          {
-            id: "step-2",
-            title: "Relational Transition",
-            explanation: `State propagation completes and verifies equilibrium across all components.`,
-            operations: [
-              {
-                type: "highlight",
-                target: "concept-detail-b",
-                color: "success",
-                message: "Target state reached",
-              },
-            ],
-          },
-        ],
+        id: composed.lesson.id || `lesson-${Date.now()}`,
+        title: topicTitle,
+        initialScene: composed.lesson.initialScene,
+        transformations: composed.lesson.transformations,
         capabilities: ["explain", "code", "analyze", "practice"],
       },
-      topic: request.prompt,
-      explanation_steps: [
-        `Understand the central concept: ${request.prompt}`,
-        "Break down the topic into core sub-components.",
-        "Trace the relationships and interactions between each component.",
-      ],
+      explanation_steps: composed.lesson.transformations.map(
+        (t) => t.explanation,
+      ),
+    };
+  }
+
+  private buildDynamicAvlLesson(values: number[]): TeachingResponse {
+    interface AvlNode {
+      val: number;
+      height: number;
+      left: AvlNode | null;
+      right: AvlNode | null;
+    }
+
+    const getHeight = (n: AvlNode | null): number => (n ? n.height : 0);
+    const getBalance = (n: AvlNode | null): number =>
+      n ? getHeight(n.left) - getHeight(n.right) : 0;
+    const updateHeight = (n: AvlNode): void => {
+      n.height = 1 + Math.max(getHeight(n.left), getHeight(n.right));
+    };
+
+    const rotateRight = (y: AvlNode): AvlNode => {
+      const x = y.left!;
+      const t2 = x.right;
+      x.right = y;
+      y.left = t2;
+      updateHeight(y);
+      updateHeight(x);
+      return x;
+    };
+
+    const rotateLeft = (x: AvlNode): AvlNode => {
+      const y = x.right!;
+      const t2 = y.left;
+      y.left = x;
+      x.right = t2;
+      updateHeight(x);
+      updateHeight(y);
+      return y;
+    };
+
+    const toTreeAction = (
+      root: AvlNode | null,
+      highlightVal?: number,
+      highlightColor: "primary" | "warning" | "success" = "primary",
+    ) => {
+      if (!root) return [];
+      const nodes: Array<{
+        id: string;
+        value: number;
+        left?: string;
+        right?: string;
+        highlight?: "primary" | "warning" | "success";
+      }> = [];
+      const visit = (node: AvlNode | null) => {
+        if (!node) return;
+        nodes.push({
+          id: `n${node.val}`,
+          value: node.val,
+          left: node.left ? `n${node.left.val}` : undefined,
+          right: node.right ? `n${node.right.val}` : undefined,
+          highlight: node.val === highlightVal ? highlightColor : undefined,
+        });
+        visit(node.left);
+        visit(node.right);
+      };
+      visit(root);
+      return [
+        {
+          type: "create_tree" as const,
+          id: "avl-tree",
+          root: `n${root.val}`,
+          nodes,
+        },
+      ];
+    };
+
+    let root: AvlNode | null = null;
+    const transformations: any[] = [];
+    let initialScene: any[] = [];
+    const explanationSteps: string[] = [];
+
+    const insertNode = (
+      node: AvlNode | null,
+      val: number,
+      rotations: string[],
+    ): AvlNode => {
+      if (!node) {
+        return { val, height: 1, left: null, right: null };
+      }
+      if (val < node.val) {
+        node.left = insertNode(node.left, val, rotations);
+      } else if (val > node.val) {
+        node.right = insertNode(node.right, val, rotations);
+      } else {
+        return node;
+      }
+
+      updateHeight(node);
+      const bf = getBalance(node);
+
+      if (bf > 1 && node.left && val < node.left.val) {
+        rotations.push(`LL Right Rotation at ${node.val}`);
+        return rotateRight(node);
+      }
+      if (bf < -1 && node.right && val > node.right.val) {
+        rotations.push(`RR Left Rotation at ${node.val}`);
+        return rotateLeft(node);
+      }
+      if (bf > 1 && node.left && val > node.left.val) {
+        rotations.push(`LR Double Rotation at ${node.val}`);
+        node.left = rotateLeft(node.left);
+        return rotateRight(node);
+      }
+      if (bf < -1 && node.right && val < node.right.val) {
+        rotations.push(`RL Double Rotation at ${node.val}`);
+        node.right = rotateRight(node.right);
+        return rotateLeft(node);
+      }
+      return node;
+    };
+
+    for (let idx = 0; idx < values.length; idx++) {
+      const val = values[idx];
+      const rotations: string[] = [];
+      const currentRoot = insertNode(root, val, rotations);
+      root = currentRoot;
+      const treeActions = toTreeAction(
+        currentRoot,
+        val,
+        rotations.length > 0 ? "warning" : "primary",
+      );
+      const rootBf = getBalance(currentRoot);
+      const treeHeight = getHeight(currentRoot);
+
+      const rotationNote =
+        rotations.length > 0
+          ? ` Rebalanced via ${rotations.join(", ")}.`
+          : " Tree remains AVL-balanced.";
+
+      const stepExplanation = `Inserted ${val}.${rotationNote} Root=${currentRoot.val}, Height=${treeHeight}, Root BF=${rootBf}.`;
+      explanationSteps.push(stepExplanation);
+
+      if (idx === 0) {
+        initialScene = treeActions;
+      } else {
+        transformations.push({
+          id: `avl-step-${idx}`,
+          title: `Insert ${val}${rotations.length > 0 ? ` (${rotations[0]})` : ""}`,
+          explanation: stepExplanation,
+          calculations: `Height=${treeHeight} | Root BF=${rootBf}${rotations.length > 0 ? ` | ${rotations.join("; ")}` : ""}`,
+          operations: treeActions,
+        });
+      }
+    }
+
+    const finalRoot = root as AvlNode | null;
+    const finalScene = toTreeAction(finalRoot, finalRoot?.val, "success");
+    transformations.push({
+      id: `avl-step-complete`,
+      title: "Balanced AVL Tree Complete",
+      explanation: `Inserted all ${values.length} keys [${values.join(", ")}]. Every node satisfies |BF| <= 1. Time: O(n log n) total, O(log n) per insertion.`,
+      calculations: `Nodes=${values.length} | Height=${getHeight(root)} | Root BF=${getBalance(root)}`,
+      operations: finalScene,
+    });
+
+    return {
+      topic: `AVL Tree (${values.length} Insertions)`,
+      message: `Constructed a balanced AVL Tree from [${values.join(", ")}] with automatic LL, RR, LR, and RL rotations.`,
+      visual_actions: initialScene,
+      visualLesson: {
+        id: `lesson-avl-${Date.now()}`,
+        title: `AVL Tree (${values.length} Insertions)`,
+        concept: "avl_tree",
+        initialScene,
+        transformations,
+        capabilities: ["explain", "code", "analyze", "practice"],
+      },
+      explanation_steps: explanationSteps,
     };
   }
 }

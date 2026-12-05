@@ -18,6 +18,9 @@ import {
 } from "./scene-graph";
 
 import type { LayoutPoint, LayoutBounds } from "./layout-engine";
+import type { ExcalidrawElement } from "@excalidraw/element/types";
+import { VisualElementRegistry } from "./visual-elements/element-registry";
+import { isInternalIdentifierText } from "./visual-reasoning/text-sanitizer";
 import type {
   VisualAction,
   CreateTreeAction,
@@ -25,12 +28,53 @@ import type {
   CreateGraphAction,
   CreateLinkedListAction,
   CreateStackAction,
+  CreateQueueAction,
+  CreateMatrixAction,
   CreateBoxAction,
   CreateCircleAction,
   CreateTextAction,
   CreateArrowAction,
   AnnotatePointerAction,
 } from "./visual-dsl";
+
+/**
+ * Removes all entities and attached relationships belonging to a container ID
+ * so updated container snapshots never retain stale or duplicated items.
+ */
+export function purgeContainerFromGraph(
+  graph: SceneGraph,
+  containerId: string,
+  primitiveTypes?: string[],
+): void {
+  const toDelete: string[] = [];
+  for (const [eId, ent] of graph.entities.entries()) {
+    const matchesContainer =
+      ent.properties?.containerId === containerId ||
+      ent.properties?.listId === containerId ||
+      ent.properties?.treeId === containerId ||
+      ent.properties?.graphId === containerId ||
+      eId === containerId ||
+      eId.startsWith(`${containerId}-`);
+    const matchesType =
+      !primitiveTypes || primitiveTypes.includes(ent.primitiveType);
+    if (matchesContainer && matchesType) {
+      toDelete.push(eId);
+    }
+  }
+  for (const id of toDelete) {
+    graph.entities.delete(id);
+    for (const [rId, rel] of graph.relationships.entries()) {
+      if (rel.sourceEntityId === id || rel.targetEntityId === id) {
+        graph.relationships.delete(rId);
+      }
+    }
+    for (const [aId, ann] of graph.annotations.entries()) {
+      if (ann.targetEntityId === id) {
+        graph.annotations.delete(aId);
+      }
+    }
+  }
+}
 
 export interface SceneState {
   /** The complete semantic graph of entities and relationships */
@@ -50,11 +94,13 @@ export function createSceneState(
   graph: SceneGraph,
   layoutState?: Map<SemanticEntityId, LayoutPoint>,
   layoutBounds?: LayoutBounds,
+  version?: number,
 ): SceneState {
   return {
     graph,
     layoutState: layoutState ? new Map(layoutState) : undefined,
     layoutBounds: layoutBounds ? { ...layoutBounds } : undefined,
+    version,
   };
 }
 
@@ -102,6 +148,17 @@ export function createSceneGraphFromActions(
 
         for (const node of tree.nodes) {
           const entityId = normalizeEntityId(treeId, node.id);
+          const rawNodeLabel =
+            typeof (node as any).label === "string"
+              ? (node as any).label
+              : undefined;
+          const bfMatch = rawNodeLabel?.match(/bf\s*[:=]\s*([+-]?\d+)/i);
+          const balanceFactor =
+            typeof (node as any).balanceFactor === "number"
+              ? (node as any).balanceFactor
+              : bfMatch
+              ? parseInt(bfMatch[1], 10)
+              : undefined;
           const entity: SemanticEntity = {
             id: entityId,
             primitiveType: "TreeNode",
@@ -112,6 +169,7 @@ export function createSceneGraphFromActions(
               rawId: node.id,
               treeId,
               highlight: node.highlight,
+              balanceFactor,
               left: node.left
                 ? normalizeEntityId(treeId, node.left)
                 : undefined,
@@ -168,11 +226,14 @@ export function createSceneGraphFromActions(
       case "create_array": {
         const arr = action as CreateArrayAction;
         const arrId = arr.id || "array";
-        graph.metadata = {
-          ...(graph.metadata || {}),
-          conceptType: "array",
-          title: arr.label,
-        };
+        purgeContainerFromGraph(graph, arrId, ["ArrayCell"]);
+        if (!graph.metadata?.conceptType) {
+          graph.metadata = {
+            ...(graph.metadata || {}),
+            conceptType: "array",
+            title: arr.label,
+          };
+        }
 
         for (let i = 0; i < arr.elements.length; i++) {
           const el = arr.elements[i];
@@ -197,6 +258,7 @@ export function createSceneGraphFromActions(
       case "create_graph": {
         const g = action as CreateGraphAction;
         const graphId = g.id || "graph";
+        purgeContainerFromGraph(graph, graphId, ["GraphNode"]);
         graph.metadata = {
           ...(graph.metadata || {}),
           conceptType: "graph",
@@ -326,11 +388,14 @@ export function createSceneGraphFromActions(
       case "create_stack": {
         const stack = action as CreateStackAction;
         const stackId = stack.id || "stack";
-        graph.metadata = {
-          ...(graph.metadata || {}),
-          conceptType: "stack",
-          title: stack.label,
-        };
+        purgeContainerFromGraph(graph, stackId, ["StackFrame"]);
+        if (!graph.metadata?.conceptType) {
+          graph.metadata = {
+            ...(graph.metadata || {}),
+            conceptType: "stack",
+            title: stack.label,
+          };
+        }
 
         for (let i = 0; i < stack.elements.length; i++) {
           const el = stack.elements[i];
@@ -344,10 +409,106 @@ export function createSceneGraphFromActions(
             properties: {
               index: i,
               containerId: stackId,
+              stackLabel: stack.label,
               highlight: el.highlight,
             },
           });
         }
+        break;
+      }
+
+      case "create_queue": {
+        const queue = action as CreateQueueAction;
+        const queueId = queue.id || "queue";
+        purgeContainerFromGraph(graph, queueId, ["QueueElement", "QueueItem"]);
+        if (!graph.metadata?.conceptType) {
+          graph.metadata = {
+            ...(graph.metadata || {}),
+            conceptType: "queue",
+            title: queue.label,
+          };
+        }
+
+        for (let i = 0; i < queue.elements.length; i++) {
+          const el = queue.elements[i];
+          const cellId = `${queueId}-${i}`;
+          addEntity(graph, {
+            id: cellId,
+            primitiveType: "QueueItem",
+            semanticRole:
+              i === 0
+                ? "front"
+                : i === queue.elements.length - 1
+                ? "back"
+                : "queue-element",
+            value: el.value,
+            label: String(el.value),
+            properties: {
+              index: i,
+              containerId: queueId,
+              queueLabel: queue.label,
+              highlight: el.highlight,
+              isSupporting: true,
+            },
+          });
+        }
+        break;
+      }
+
+      case "create_matrix": {
+        const matrix = action as CreateMatrixAction;
+        const matrixId = matrix.id || "matrix";
+        purgeContainerFromGraph(graph, matrixId, ["Table"]);
+        const rows = Array.isArray(matrix.rows) ? matrix.rows : [];
+        const rawHighlight = matrix.highlights?.[0]?.row;
+        const rowHighlight =
+          typeof rawHighlight === "number" && rows.length > 0
+            ? Math.max(0, Math.min(rawHighlight, rows.length - 1))
+            : undefined;
+        addEntity(graph, {
+          id: matrixId,
+          primitiveType: "Table",
+          semanticRole: "table",
+          label: matrix.label || "Table",
+          value: matrix.label || "Table",
+          properties: {
+            tableName: matrix.label || "Table",
+            columns: matrix.colHeaders || [],
+            headers: matrix.colHeaders || [],
+            rows,
+            highlights: matrix.highlights || [],
+            highlightRowIndex: rowHighlight,
+            isSupporting: true,
+          },
+        });
+        break;
+      }
+
+      case "create_table": {
+        const tbl = action as any;
+        const tblId = tbl.id || "table-main";
+        purgeContainerFromGraph(graph, tblId, ["Table"]);
+        const rows = Array.isArray(tbl.rows) ? tbl.rows : [];
+        const rawHighlight = tbl.highlightRowIndex;
+        const rowHighlight =
+          typeof rawHighlight === "number" && rows.length > 0
+            ? Math.max(0, Math.min(rawHighlight, rows.length - 1))
+            : undefined;
+        addEntity(graph, {
+          id: tblId,
+          primitiveType: "Table",
+          semanticRole: "table",
+          label: tbl.label || tbl.tableName || "Table",
+          value: tbl.label || tbl.tableName || "Table",
+          properties: {
+            tableName: tbl.label || tbl.tableName || "Table",
+            columns: tbl.columns || tbl.headers || [],
+            headers: tbl.headers || tbl.columns || [],
+            rows,
+            highlightRowIndex: rowHighlight,
+            isSupporting: true,
+          },
+        });
         break;
       }
 
@@ -374,6 +535,7 @@ export function createSceneGraphFromActions(
           break;
         }
         const isCircle = action.type === "create_circle";
+        const boxAny = box as any;
         addEntity(graph, {
           id: entityId,
           primitiveType: "GenericEntity",
@@ -383,6 +545,8 @@ export function createSceneGraphFromActions(
             shape: isCircle ? "ellipse" : "rectangle",
             color: box.style?.color,
             fill: box.style?.fill,
+            relativeTo: boxAny.relativeTo ?? boxAny.position?.relativeTo,
+            placement: boxAny.placement ?? boxAny.position?.placement,
           },
         });
         break;
@@ -390,6 +554,7 @@ export function createSceneGraphFromActions(
 
       case "create_text": {
         const text = action as CreateTextAction;
+        const textAny = text as any;
         addEntity(graph, {
           id: text.id,
           primitiveType: "Annotation",
@@ -397,6 +562,74 @@ export function createSceneGraphFromActions(
           label: text.text,
           properties: {
             color: text.style?.color,
+            relativeTo: textAny.relativeTo ?? textAny.position?.relativeTo,
+            placement: textAny.placement ?? textAny.position?.placement,
+          },
+        });
+        break;
+      }
+
+      case "create_visual_element": {
+        const ve = action as any;
+        const elementTypeStr = String(ve.elementType || "rectangle");
+        const regDef = VisualElementRegistry.get(elementTypeStr);
+        const isConnectorType =
+          regDef?.category === "connectors" ||
+          /^(?:co[nm]n?|connector)_(?:straight|elbow|curved|orthogonal|bidirectional|dashed)$/i.test(
+            elementTypeStr,
+          );
+        const from = String(
+          ve.from || ve.source || ve.properties?.from || ve.properties?.source || "",
+        ).trim();
+        const to = String(
+          ve.to || ve.target || ve.properties?.to || ve.properties?.target || "",
+        ).trim();
+        if (isConnectorType) {
+          if (from && to) {
+            const rawEdgeLabel =
+              ve.label && !isInternalIdentifierText(String(ve.label))
+                ? String(ve.label)
+                : ve.title && !isInternalIdentifierText(String(ve.title))
+                ? String(ve.title)
+                : undefined;
+            addRelationship(graph, {
+              id: ve.id || `conn-${from}-${to}`,
+              type: ve.role || "connects",
+              sourceEntityId: from,
+              targetEntityId: to,
+              label: rawEdgeLabel,
+              properties: {
+                directed: ve.direction !== "none",
+                color: ve.style?.color,
+                elbowed: elementTypeStr.includes("elbow") || ve.style?.elbowed,
+              },
+            });
+          }
+          break;
+        }
+        const candidateLabel = [ve.label, ve.title, ve.properties?.title, ve.properties?.label]
+          .find((v) => typeof v === "string" && v.trim() && !isInternalIdentifierText(v));
+        const safeLabel =
+          (candidateLabel ? String(candidateLabel).trim() : "") ||
+          regDef?.displayName ||
+          "";
+        addEntity(graph, {
+          id: ve.id,
+          primitiveType: elementTypeStr,
+          semanticRole: ve.properties?.semanticRole || "visual-element",
+          label: safeLabel,
+          value: safeLabel,
+          properties: {
+            ...(ve.properties || {}),
+            title:
+              ve.title && !isInternalIdentifierText(String(ve.title))
+                ? ve.title
+                : ve.properties?.title,
+            elementType: elementTypeStr,
+            color: ve.style?.color,
+            fill: ve.style?.fill,
+            relativeTo: ve.relativeTo ?? ve.position?.relativeTo ?? ve.properties?.relativeTo,
+            placement: ve.placement ?? ve.position?.placement ?? ve.properties?.placement,
           },
         });
         break;
@@ -405,14 +638,31 @@ export function createSceneGraphFromActions(
       case "create_arrow":
       case "connect": {
         const arrow = action as any;
-        const from = arrow.from || arrow.source || "";
-        const to = arrow.to || arrow.target || "";
+        const from = String(arrow.from || arrow.source || "").trim();
+        const to = String(arrow.to || arrow.target || "").trim();
+        if (!from || !to) break;
+        const relType = arrow.role || "connects";
+        const duplicate = Array.from(graph.relationships.values()).find(
+          (r) =>
+            r.sourceEntityId === from &&
+            r.targetEntityId === to &&
+            r.type === relType &&
+            (!arrow.label || r.label === arrow.label),
+        );
+        if (duplicate) {
+          if (arrow.label && !duplicate.label) duplicate.label = arrow.label;
+          break;
+        }
+        const rawArrowLabel =
+          arrow.label && !isInternalIdentifierText(String(arrow.label))
+            ? arrow.label
+            : undefined;
         addRelationship(graph, {
           id: arrow.id || `conn-${from}-${to}`,
-          type: arrow.role || "connects",
+          type: relType,
           sourceEntityId: from,
           targetEntityId: to,
-          label: arrow.label,
+          label: rawArrowLabel,
           properties: {
             directed: arrow.direction !== "none",
             color: arrow.style?.color,
@@ -454,4 +704,76 @@ export function createSceneGraphFromActions(
   }
 
   return graph;
+}
+
+/**
+ * Counts authoritative visible domain elements represented by a SceneState
+ * (expanding compound VisualElement entities like mind maps, science organelles,
+ * molecules, comparison cards, and timelines into their semantic unit counts
+ * so Inspector metrics match the rendered whiteboard).
+ */
+export function countAuthoritativeVisibleEntities(
+  state: SceneState | null | undefined,
+  liveElements?: readonly ExcalidrawElement[],
+): number {
+  const entities = state?.graph?.entities;
+  if (entities && entities.size > 0) {
+    let total = 0;
+    for (const ent of entities.values()) {
+      const props = ent.properties || {};
+      const elType = String(props.elementType || ent.primitiveType || "");
+      const regDef = VisualElementRegistry.get(elType);
+      if (regDef) {
+        if (Array.isArray(props.nodes) && props.nodes.length > 0) {
+          total += props.nodes.length;
+        } else if (Array.isArray(props.atoms) && props.atoms.length > 0) {
+          total += props.atoms.length;
+        } else if (Array.isArray(props.components) && props.components.length > 0) {
+          total += props.components.length;
+        } else if (Array.isArray(props.forces) && props.forces.length > 0) {
+          total += props.forces.length + 1;
+        } else if (Array.isArray(props.items) && props.items.length > 0) {
+          total += props.items.length;
+        } else if (Array.isArray(props.lanes) && props.lanes.length > 0) {
+          total += props.lanes.length;
+        } else if (Array.isArray(props.branches) && props.branches.length > 0) {
+          total += props.branches.length + 1;
+        } else if (Array.isArray(props.labels) && props.labels.length > 0) {
+          total += props.labels.length + 1;
+        } else if (Array.isArray(props.rows) && props.rows.length > 0) {
+          total += props.rows.length;
+        } else if (
+          Array.isArray(props.leftItems) ||
+          Array.isArray(props.rightItems)
+        ) {
+          total += 2;
+        } else {
+          total += 1;
+        }
+      } else {
+        total += 1;
+      }
+    }
+    if (total > 0) return total;
+  }
+
+  if (liveElements && liveElements.length > 0) {
+    const active = liveElements.filter((e) => !e.isDeleted);
+    const nonHelper = active.filter(
+      (e) =>
+        e.type !== "text" &&
+        e.type !== "arrow" &&
+        e.type !== "line" &&
+        e.customData?.subId !== "container",
+    );
+    if (nonHelper.length > 0) return nonHelper.length;
+    const semIds = new Set(
+      active
+        .map((e) => e.customData?.semanticId || e.customData?.dslId || e.id)
+        .filter(Boolean),
+    );
+    return semIds.size;
+  }
+
+  return 0;
 }

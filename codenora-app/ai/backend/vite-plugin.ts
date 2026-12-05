@@ -1,12 +1,23 @@
 /**
- * Vite Dev & Preview Server Plugin for AI Teaching Backend
+ * Vite Dev & Preview Server Plugin for AI Teaching Backend and Platform Services
  *
- * Mounts the /api/ai/teach endpoint directly into the Vite development and preview servers,
- * providing zero-CORS, unified-origin API execution for the Excalidraw frontend.
+ * Mounts:
+ * 1. The /api/ai/teach and voice endpoints
+ * 2. The complete SMART ZERO Platform REST API (/api/auth, /api/lessons, /api/sessions, /api/whiteboard, /api/submissions)
+ * 3. The real-time WebSocket session hub (/ws) attached to the Vite HTTP server
+ *
+ * Provides zero-CORS, unified-origin API execution for the entire platform.
  */
+
+import { platformRouter } from "../../../server/api/router";
+import { registerAllRoutes } from "../../../server/index";
+import { runMigrations } from "../../../server/db/migrator";
+import { sessionHub } from "../../../server/ws/sessionHub";
 
 import {
   handleTeachingRequest,
+  handlePlanRequest,
+  handleCapabilitiesRequest,
   handleProviderInfoRequest,
   handleVoiceSynthesisRequest,
   handleVoiceHealthRequest,
@@ -18,6 +29,99 @@ import type { TeachingProvider } from "./teaching-provider";
 
 export interface AITeachingPluginOptions {
   provider?: TeachingProvider;
+}
+
+let platformInitialized = false;
+
+function ensurePlatformInitialized() {
+  if (platformInitialized) {
+    return;
+  }
+  try {
+    runMigrations();
+    registerAllRoutes();
+    platformInitialized = true;
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(
+      "[platform-backend] Failed to initialize database or routes:",
+      err,
+    );
+  }
+}
+
+export function platformBackendPlugin(): Plugin {
+  return {
+    name: "smartzero-platform-backend",
+    configureServer(server) {
+      ensurePlatformInitialized();
+
+      const platformMiddleware: Connect.NextHandleFunction = (
+        req,
+        res,
+        next,
+      ) => {
+        platformRouter.handle(req, res, next).catch((err) => {
+          // eslint-disable-next-line no-console
+          console.error("[platform-router] Unexpected error:", err);
+          if (!res.headersSent) {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+              JSON.stringify({
+                success: false,
+                error: "Internal server error",
+              }),
+            );
+          }
+        });
+      };
+      server.middlewares.use(platformMiddleware);
+
+      if (server.httpServer) {
+        if ("requestTimeout" in server.httpServer) {
+          (server.httpServer as any).requestTimeout = 300000;
+        }
+        if ("keepAliveTimeout" in server.httpServer) {
+          (server.httpServer as any).keepAliveTimeout = 300000;
+        }
+        sessionHub.attach(server.httpServer);
+      }
+    },
+    configurePreviewServer(server) {
+      ensurePlatformInitialized();
+
+      const platformMiddleware: Connect.NextHandleFunction = (
+        req,
+        res,
+        next,
+      ) => {
+        platformRouter.handle(req, res, next).catch((err) => {
+          if (!res.headersSent) {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+              JSON.stringify({
+                success: false,
+                error: "Internal server error",
+              }),
+            );
+          }
+        });
+      };
+      server.middlewares.use(platformMiddleware);
+
+      if (server.httpServer) {
+        if ("requestTimeout" in server.httpServer) {
+          (server.httpServer as any).requestTimeout = 300000;
+        }
+        if ("keepAliveTimeout" in server.httpServer) {
+          (server.httpServer as any).keepAliveTimeout = 300000;
+        }
+        sessionHub.attach(server.httpServer);
+      }
+    },
+  };
 }
 
 export function aiTeachingBackendPlugin(
@@ -34,6 +138,8 @@ export function aiTeachingBackendPlugin(
     });
   }
 
+  ensurePlatformInitialized();
+
   const middleware: Connect.NextHandleFunction = (req, res, next) => {
     const url = req.url ? req.url.split("?")[0] : "";
     if (url === "/api/ai/teach") {
@@ -48,6 +154,24 @@ export function aiTeachingBackendPlugin(
           }
         },
       );
+      return;
+    }
+
+    if (url === "/api/ai/plan") {
+      handlePlanRequest(req, res, { provider: options?.provider }).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error("[ai-teaching-backend] Plan endpoint error:", err);
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Internal server error" }));
+        }
+      });
+      return;
+    }
+
+    if (url === "/api/ai/capabilities") {
+      handleCapabilitiesRequest(req, res);
       return;
     }
 
@@ -82,6 +206,22 @@ export function aiTeachingBackendPlugin(
       return;
     }
 
+    // Pass any other /api/* requests to platformRouter
+    if (url.startsWith("/api/")) {
+      platformRouter.handle(req, res, next).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error("[platform-router] Unexpected error:", err);
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({ success: false, error: "Internal server error" }),
+          );
+        }
+      });
+      return;
+    }
+
     next();
   };
 
@@ -89,11 +229,33 @@ export function aiTeachingBackendPlugin(
     name: "ai-teaching-backend",
     configureServer(server) {
       logStartupConfiguration();
+      ensurePlatformInitialized();
       server.middlewares.use(middleware);
+
+      if (server.httpServer) {
+        if ("requestTimeout" in server.httpServer) {
+          (server.httpServer as any).requestTimeout = 300000;
+        }
+        if ("keepAliveTimeout" in server.httpServer) {
+          (server.httpServer as any).keepAliveTimeout = 300000;
+        }
+        sessionHub.attach(server.httpServer);
+      }
     },
     configurePreviewServer(server) {
       logStartupConfiguration();
+      ensurePlatformInitialized();
       server.middlewares.use(middleware);
+
+      if (server.httpServer) {
+        if ("requestTimeout" in server.httpServer) {
+          (server.httpServer as any).requestTimeout = 300000;
+        }
+        if ("keepAliveTimeout" in server.httpServer) {
+          (server.httpServer as any).keepAliveTimeout = 300000;
+        }
+        sessionHub.attach(server.httpServer);
+      }
     },
   };
 }

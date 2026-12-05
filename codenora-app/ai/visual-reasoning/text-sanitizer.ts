@@ -12,6 +12,47 @@ export interface CompressedPayload {
   fullDetail: string;
 }
 
+const GENERIC_PLACEHOLDER_PATTERNS: RegExp[] = [
+  /^branch\s*\d+$/i,
+  /^sub[-\s]?topic\s*[a-z0-9]+$/i,
+  /^generic\s*node$/i,
+  /^default\s*concept$/i,
+  /^untitled\s*element$/i,
+  /^component\s*\d+$/i,
+  /^option\s*[a-z0-9]+$/i,
+  /^entity\s*[a-z0-9]+$/i,
+  /^child\s*[a-z0-9]+$/i,
+  /^lane\s*\d+$/i,
+  /^phase\s*\d+$/i,
+  /^central\s*concept$/i,
+  /^core\s*concept$/i,
+];
+
+const INTERNAL_IDENTIFIER_TEXT_PATTERN =
+  /^(?:co[nm]n?_(?:straight|elbow|orthogonal|curved|bezier|arc|bidirectional|dashed|dotted|branching)|connector_(?:straight|elbow|orthogonal|curved|bezier|arc|bidirectional|dashed|dotted|branching)|create_(?:box|circle|arrow|text|array|tree|graph|matrix|table|stack|queue|linked_list|visual_element)|mind_map_(?:radial|hierarchical)|hierarchy_(?:top_down|left_right)|relationship_network|comparison_side_by_side|decision_branch|cycle_diagram|table_\w+|chart_\w+|math_\w+|science_\w+|swimlane_\w+|container_\w+|fc_\w+)$/i;
+
+/**
+ * Detects generic placeholder node/concept labels that indicate ungrounded
+ * fallback diagrams rather than genuine subject-specific teaching content.
+ */
+export function isGenericPlaceholderText(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return false;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return false;
+  return GENERIC_PLACEHOLDER_PATTERNS.some((re) => re.test(trimmed));
+}
+
+/**
+ * Detects raw internal DSL/Registry identifiers that must never be displayed
+ * directly to learners as visible canvas labels.
+ */
+export function isInternalIdentifierText(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return false;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return false;
+  return INTERNAL_IDENTIFIER_TEXT_PATTERN.test(trimmed);
+}
+
 /**
  * Universal visual text sanitizer.
  */

@@ -63,6 +63,11 @@ import {
   compileAuthoritativeTimeline,
   type CompiledTimeline,
 } from "./transformation-timeline";
+import { composeConceptVisualization } from "./composition/ai-composition-engine";
+import { decomposeConcept } from "./composition/semantic-decomposer";
+import { selectVisualElementsForDecomposition } from "./composition/element-selector";
+import { VisualElementRegistry } from "./visual-elements/element-registry";
+import type { CanvasViewportConstraints } from "./layout-engine";
 
 import { createSceneGraphFromActions } from "./scene-state";
 import { ConceptualJourneyOptimizer } from "./conceptual-journey-optimizer";
@@ -142,6 +147,9 @@ export class UniversalConceptIntelligenceEngine {
         rule?: string;
       }>;
       misconceptions?: any[];
+    },
+    options?: {
+      viewport?: CanvasViewportConstraints;
     },
   ): {
     authoritativeModel: AuthoritativeSemanticModel;
@@ -323,7 +331,6 @@ export class UniversalConceptIntelligenceEngine {
           "create_linked_list",
           "create_stack",
           "create_queue",
-          "create_matrix",
           "create_container",
           "create_system",
           "create_timeline",
@@ -416,33 +423,75 @@ export class UniversalConceptIntelligenceEngine {
           prevId = entId;
         }
       } else {
-        const concepts =
-          understanding.importantConcepts.length > 0
-            ? understanding.importantConcepts
-            : [understanding.concept || "Primary Concept", "Secondary Concept"];
-        for (let i = 0; i < concepts.length; i++) {
-          const cName = concepts[i];
-          const cId = `ent-${i + 1}`;
-          const entObj: Entity = {
-            id: cId,
-            type: "GenericEntity",
-            label: cName,
-            properties: {},
-            semanticRole: i === 0 ? "root" : "component",
-          };
-          filteredEntities.push(entObj);
-          candidateEntities.push(entObj);
-          if (i > 0) {
-            const relObj: Relationship = {
-              id: `rel-${i}`,
-              source: `ent-${i}`,
+        const decomposition = decomposeConcept(prompt);
+        const selection = selectVisualElementsForDecomposition(decomposition);
+        const primaryDef = selection.primary.definition;
+        const primaryId = "ent-1";
+        const primaryEnt: Entity = {
+          id: primaryId,
+          type: primaryDef.type,
+          label: decomposition.coreConcept || understanding.concept || primaryDef.displayName,
+          properties: {
+            elementType: primaryDef.type,
+            category: primaryDef.category,
+          },
+          semanticRole: "root",
+        };
+        filteredEntities.push(primaryEnt);
+        candidateEntities.push(primaryEnt);
+
+        if (selection.supporting.length > 0) {
+          selection.supporting.forEach((supp, idx) => {
+            const suppId = `ent-${idx + 2}`;
+            const suppEnt: Entity = {
+              id: suppId,
+              type: supp.definition.type,
+              label: decomposition.entities[idx] || supp.definition.displayName,
+              properties: {
+                elementType: supp.definition.type,
+                category: supp.definition.category,
+                isSupporting: supp.definition.category === "tables",
+              },
+              semanticRole: supp.definition.category === "tables" ? "table" : "component",
+            };
+            filteredEntities.push(suppEnt);
+            candidateEntities.push(suppEnt);
+            candidateRelationships.push({
+              id: `rel-${idx + 1}`,
+              source: primaryId,
+              target: suppId,
+              type: "relates_to",
+              direction: "forward",
+              label: decomposition.relationships[idx]?.label || "supports",
+              properties: {},
+            });
+          });
+        } else {
+          const concepts =
+            understanding.importantConcepts.length > 1
+              ? understanding.importantConcepts.slice(1)
+              : [];
+          for (let i = 0; i < concepts.length; i++) {
+            const cName = concepts[i];
+            const cId = `ent-${i + 2}`;
+            const entObj: Entity = {
+              id: cId,
+              type: "GenericEntity",
+              label: cName,
+              properties: {},
+              semanticRole: "component",
+            };
+            filteredEntities.push(entObj);
+            candidateEntities.push(entObj);
+            candidateRelationships.push({
+              id: `rel-${i + 1}`,
+              source: i === 0 ? primaryId : `ent-${i + 1}`,
               target: cId,
               type: "relates_to",
               direction: "forward",
               label: "flows_to",
               properties: {},
-            };
-            candidateRelationships.push(relObj);
+            });
           }
         }
       }
@@ -475,7 +524,11 @@ export class UniversalConceptIntelligenceEngine {
       /\b(?:into|in|from|on)\s+\[[\d\s,.-]+\]/i.test(prompt) ||
       Boolean(effectiveProposal?.entities && effectiveProposal.entities.length > 0);
 
-    if (isIncrementalConstruction && !specifiesExistingBase) {
+    if (
+      isIncrementalConstruction &&
+      !specifiesExistingBase &&
+      state0Entities.size >= 2
+    ) {
       state0Entities.clear();
       state0Rels.clear();
       candidateEntities.length = 0;
@@ -490,12 +543,20 @@ export class UniversalConceptIntelligenceEngine {
       }
     }
 
+    const shortConcept =
+      understanding.concept.length > 48
+        ? `${understanding.concept
+            .slice(0, 48)
+            .replace(/\s+\S*$/, "")
+            .replace(/[,;:\s]+$/, "")}...`
+        : understanding.concept;
+
     const initialSemanticState = createSemanticState(0, "state-0", {
-      name: `Initial ${understanding.concept} Baseline`,
+      name: `Overview: ${shortConcept}`,
       description:
         state0Entities.size === 0
-          ? `Initial empty ${understanding.concept} baseline state`
-          : `Initial baseline state for ${understanding.concept} with ${state0Entities.size} elements.`,
+          ? `Initial empty baseline for ${shortConcept}`
+          : `Initial overview for ${shortConcept} with ${state0Entities.size} components.`,
       entities: state0Entities,
       relationships: state0Rels,
       properties: { phase: "initial", rootEntityId: initialRootId },
@@ -1210,6 +1271,17 @@ export class UniversalConceptIntelligenceEngine {
                 : `${treeId}-${node.id}`;
               const existing = nextEntities.get(nodeId);
               const isRoot = node.id === tree.root || nodeId === rootNodeId;
+              const rawNodeLabel =
+                typeof (node as any).label === "string"
+                  ? (node as any).label
+                  : undefined;
+              const bfMatch = rawNodeLabel?.match(/bf\s*[:=]\s*([+-]?\d+)/i);
+              const parsedBalanceFactor =
+                typeof (node as any).balanceFactor === "number"
+                  ? (node as any).balanceFactor
+                  : bfMatch
+                  ? parseInt(bfMatch[1], 10)
+                  : existing?.properties?.balanceFactor;
               nextEntities.set(nodeId, {
                 id: nodeId,
                 type: "TreeNode",
@@ -1220,7 +1292,8 @@ export class UniversalConceptIntelligenceEngine {
                   ...(existing?.properties || {}),
                   rawId: node.id,
                   treeId,
-                  highlight: node.highlight ?? existing?.properties?.highlight,
+                  highlight: node.highlight,
+                  balanceFactor: parsedBalanceFactor,
                   left: node.left
                     ? node.left.startsWith(`${treeId}-`)
                       ? node.left
@@ -1453,6 +1526,21 @@ export class UniversalConceptIntelligenceEngine {
           ) {
             const stack = op as any;
             const stackId = stack.id || "stack";
+            // Purge stale frames belonging to this stack beyond or from previous snapshot
+            for (const [eId, ent] of nextEntities.entries()) {
+              if (
+                ent.properties?.containerId === stackId ||
+                eId.startsWith(`${stackId}-`)
+              ) {
+                const idx = Number(
+                  ent.properties?.index ?? eId.replace(`${stackId}-`, ""),
+                );
+                if (!isNaN(idx) && idx >= stack.elements.length) {
+                  nextEntities.delete(eId);
+                  affectedEntities.push(eId);
+                }
+              }
+            }
             for (let elIdx = 0; elIdx < stack.elements.length; elIdx++) {
               const el = stack.elements[elIdx];
               const frameId = `${stackId}-${elIdx}`;
@@ -1462,13 +1550,13 @@ export class UniversalConceptIntelligenceEngine {
                 type: "StackFrame",
                 label: String(el.value ?? elIdx),
                 value: el.value,
-                semanticRole:
-                  elIdx === stack.elements.length - 1 ? "top" : "stack-frame",
+                semanticRole: elIdx === 0 ? "top" : "stack-element",
                 properties: {
                   ...(existing?.properties || {}),
                   index: elIdx,
                   containerId: stackId,
-                  highlight: el.highlight ?? existing?.properties?.highlight,
+                  stackLabel: stack.label,
+                  highlight: el.highlight,
                 },
               });
               affectedEntities.push(frameId);
@@ -1479,13 +1567,28 @@ export class UniversalConceptIntelligenceEngine {
           ) {
             const queue = op as any;
             const queueId = queue.id || "queue";
+            // Purge stale queue items when queue shrinks
+            for (const [eId, ent] of nextEntities.entries()) {
+              if (
+                ent.properties?.containerId === queueId ||
+                eId.startsWith(`${queueId}-`)
+              ) {
+                const idx = Number(
+                  ent.properties?.index ?? eId.replace(`${queueId}-`, ""),
+                );
+                if (!isNaN(idx) && idx >= queue.elements.length) {
+                  nextEntities.delete(eId);
+                  affectedEntities.push(eId);
+                }
+              }
+            }
             for (let elIdx = 0; elIdx < queue.elements.length; elIdx++) {
               const el = queue.elements[elIdx];
               const cellId = `${queueId}-${elIdx}`;
               const existing = nextEntities.get(cellId);
               nextEntities.set(cellId, {
                 id: cellId,
-                type: "QueueElement",
+                type: "QueueItem",
                 label: String(el.value ?? elIdx),
                 value: el.value,
                 semanticRole:
@@ -1498,11 +1601,34 @@ export class UniversalConceptIntelligenceEngine {
                   ...(existing?.properties || {}),
                   index: elIdx,
                   containerId: queueId,
-                  highlight: el.highlight ?? existing?.properties?.highlight,
+                  queueLabel: queue.label,
+                  highlight: el.highlight,
+                  isSupporting: true,
                 },
               });
               affectedEntities.push(cellId);
             }
+          } else if (opType === "create_matrix") {
+            const mat = op as any;
+            const matId = mat.id || "matrix";
+            const rowHighlight = mat.highlights?.[0]?.row;
+            nextEntities.set(matId, {
+              id: matId,
+              type: "Table",
+              label: mat.label || "Table",
+              value: mat.label || "Table",
+              semanticRole: "table",
+              properties: {
+                tableName: mat.label || "Table",
+                columns: mat.colHeaders || [],
+                headers: mat.colHeaders || [],
+                rows: mat.rows || [],
+                highlights: mat.highlights || [],
+                highlightRowIndex: rowHighlight,
+                isSupporting: true,
+              },
+            });
+            affectedEntities.push(matId);
           } else if (
             opType === "create_array" &&
             Array.isArray((op as any).elements)
@@ -1603,6 +1729,33 @@ export class UniversalConceptIntelligenceEngine {
           ) {
             const g = op as any;
             const graphId = g.id || "graph";
+            const newNodeIds = new Set(
+              g.nodes.map((node: any) =>
+                node.id.startsWith(`${graphId}-`)
+                  ? node.id
+                  : `${graphId}-${node.id}`,
+              ),
+            );
+            // Purge stale nodes belonging to this graph and replace edges cleanly (avoid edge-/rel- duplication)
+            for (const [eId, ent] of nextEntities.entries()) {
+              if (
+                (ent.properties?.graphId === graphId ||
+                  eId.startsWith(`${graphId}-`)) &&
+                !newNodeIds.has(eId)
+              ) {
+                nextEntities.delete(eId);
+              }
+            }
+            for (const [rId, rel] of nextRels.entries()) {
+              if (
+                rId.startsWith(`edge-${graphId}-`) ||
+                rId.startsWith(`rel-${graphId}-`) ||
+                rel.source.startsWith(`${graphId}-`) ||
+                rel.target.startsWith(`${graphId}-`)
+              ) {
+                nextRels.delete(rId);
+              }
+            }
             for (const node of g.nodes) {
               const nodeId = node.id.startsWith(`${graphId}-`)
                 ? node.id
@@ -1618,7 +1771,7 @@ export class UniversalConceptIntelligenceEngine {
                   ...(existing?.properties || {}),
                   rawId: node.id,
                   graphId,
-                  highlight: node.highlight ?? existing?.properties?.highlight,
+                  highlight: node.highlight,
                 },
               });
               affectedEntities.push(nodeId);
@@ -1631,21 +1784,196 @@ export class UniversalConceptIntelligenceEngine {
                 const toId = edge.to.startsWith(`${graphId}-`)
                   ? edge.to
                   : `${graphId}-${edge.to}`;
-                const relId = edge.id || `rel-${fromId}-${toId}`;
+                const relId = edge.id || `edge-${fromId}-${toId}`;
                 nextRels.set(relId, {
                   id: relId,
                   source: fromId,
                   target: toId,
-                  type: edge.label || "connects",
+                  type: edge.directed === false ? "connects" : edge.label || "sendsTo",
                   direction: edge.directed === false ? "none" : "forward",
-                  label: edge.label,
+                  label: edge.label ?? (edge.weight != null ? String(edge.weight) : undefined),
                   properties: {
-                    directed: edge.directed !== false,
+                    directed: edge.directed !== false && g.directed !== false,
                     weight: edge.weight,
+                    highlight: edge.highlight,
                   },
                 });
               }
             }
+          } else if (opType === "create_visual_element") {
+            const ve = op as any;
+            const entId = ve.id;
+            const elType = ve.elementType;
+            if (!entId || typeof elType !== "string" || !VisualElementRegistry.has(elType)) {
+              console.warn(
+                `[COGNORA][OP][ERROR] Invalid create_visual_element: id=${String(entId)} elementType=${String(elType)}`,
+              );
+              continue;
+            }
+            const regDef = VisualElementRegistry.get(elType)!;
+            nextEntities.set(entId, {
+              id: entId,
+              type: elType,
+              label: ve.label || ve.title || regDef.displayName || elType,
+              value: ve.label || ve.title || elType,
+              semanticRole:
+                ve.properties?.semanticRole ||
+                (regDef.category === "tables" ? "table" : "visual-element"),
+              properties: {
+                ...(ve.properties || {}),
+                title: ve.title,
+                elementType: elType,
+                color: ve.style?.color,
+                fill: ve.style?.fill,
+                highlight: ve.style?.color || ve.highlight,
+                isSupporting: regDef.category === "tables",
+                relativeTo: ve.position?.relativeTo,
+                placement: ve.position?.placement,
+              },
+            });
+            affectedEntities.push(entId);
+          } else if (opType === "update_visual_element" || opType === "update_table") {
+            const tgt = op.target || op.entityId || op.id;
+            const found = tgt ? findEntityInMap(nextEntities, tgt) : undefined;
+            if (found) {
+              const existing = found.entity;
+              nextEntities.set(found.id, {
+                ...existing,
+                label: op.label ?? op.title ?? existing.label,
+                value: op.value ?? op.label ?? existing.value,
+                state: op.state ?? existing.state,
+                properties: {
+                  ...existing.properties,
+                  ...(op.properties || {}),
+                  ...(op.rows !== undefined ? { rows: op.rows } : {}),
+                  ...(op.columns !== undefined ? { columns: op.columns } : {}),
+                  ...(op.headers !== undefined ? { headers: op.headers } : {}),
+                  ...(op.highlightRowIndex !== undefined
+                    ? { highlightRowIndex: op.highlightRowIndex }
+                    : {}),
+                  ...(op.highlightCells !== undefined
+                    ? { highlightCells: op.highlightCells }
+                    : {}),
+                  ...(op.series !== undefined ? { series: op.series } : {}),
+                  ...(op.categories !== undefined
+                    ? { categories: op.categories }
+                    : {}),
+                  highlight:
+                    op.style?.color ??
+                    op.properties?.highlight ??
+                    op.highlight ??
+                    existing.properties?.highlight,
+                },
+              });
+              affectedEntities.push(found.id);
+            } else {
+              console.warn(
+                `[COGNORA][OP][ERROR] ${opType} target not found: ${String(tgt)}`,
+              );
+            }
+          } else if (opType === "create_text") {
+            const txt = op as any;
+            const txtId = txt.id || `text-${Date.now().toString(36)}`;
+            nextEntities.set(txtId, {
+              id: txtId,
+              type: "Annotation",
+              label: txt.text || txt.label || "",
+              semanticRole: txt.role || "label",
+              properties: {
+                color: txt.style?.color,
+                highlight: txt.highlight,
+                relativeTo: txt.relativeTo,
+                placement: txt.placement,
+              },
+            });
+            affectedEntities.push(txtId);
+          } else if (opType === "annotate_pointer") {
+            const ptr = op as any;
+            const ptrId = ptr.id || `ptr-${Date.now().toString(36)}`;
+            nextEntities.set(ptrId, {
+              id: ptrId,
+              type: "Pointer",
+              label: ptr.label || "PTR",
+              semanticRole: "pointer",
+              properties: {
+                targetId: ptr.target,
+                relativeTo: ptr.target,
+                placement: ptr.placement || "above",
+                color: ptr.color,
+                offset: ptr.offset,
+              },
+            });
+            affectedEntities.push(ptrId);
+          } else if (opType === "resize") {
+            const r = op as any;
+            const targetId = r.target || r.id;
+            const existing = targetId ? nextEntities.get(targetId) : undefined;
+            if (existing) {
+              nextEntities.set(targetId, {
+                ...existing,
+                properties: {
+                  ...(existing.properties || {}),
+                  sizeToken: r.size || "md",
+                },
+              });
+              affectedEntities.push(targetId);
+            }
+          } else if (opType === "create_divider") {
+            const div = op as any;
+            const divId = div.id || `divider-${Date.now().toString(36)}`;
+            nextEntities.set(divId, {
+              id: divId,
+              type: "Divider",
+              label: div.label || "",
+              semanticRole: "divider",
+              properties: {
+                width: div.width,
+                style: div.style,
+              },
+            });
+            affectedEntities.push(divId);
+          } else if (opType === "create_explanation_block") {
+            const blk = op as any;
+            const blkId = blk.id || `explain-${Date.now().toString(36)}`;
+            nextEntities.set(blkId, {
+              id: blkId,
+              type: "ExplanationBlock",
+              label: blk.title || blk.label || "Explanation",
+              semanticRole: "explanation",
+              properties: {
+                title: blk.title,
+                explanation: blk.explanation,
+                calculations: blk.calculations,
+                insight: blk.insight,
+                relativeTo: blk.relativeTo,
+                placement: blk.placement || "below",
+                isSupporting: true,
+              },
+            });
+            affectedEntities.push(blkId);
+          } else if (
+            opType === "create_container" ||
+            opType === "create_swimlane" ||
+            opType === "create_timeline"
+          ) {
+            const cont = op as any;
+            const contId = cont.id || `${opType}-${Date.now().toString(36)}`;
+            nextEntities.set(contId, {
+              id: contId,
+              type: "VisualElement",
+              label: cont.label || cont.title || opType,
+              semanticRole: opType.replace("create_", ""),
+              properties: {
+                ...cont,
+                elementType: opType.replace("create_", ""),
+              },
+            });
+            affectedEntities.push(contId);
+          } else if (opType) {
+            console.warn(
+              `[COGNORA][OP][UNSUPPORTED] Unhandled operation type '${opType}'`,
+              op,
+            );
           }
         }
     };
@@ -1687,8 +2015,15 @@ export class UniversalConceptIntelligenceEngine {
           ...(s.visual_actions || []),
         ];
 
-        // If a deterministic algorithm executor exists, run deterministic evolution
-        if (executor && executor.id !== "dsa:generic") {
+        // If a deterministic algorithm executor exists and operations are symbolic (not pre-built create_* snapshots),
+        // run deterministic evolution before applying map operations.
+        const isDeclarativeSnapshot =
+          allOperations.length > 0 &&
+          allOperations.every((opItem: any) =>
+            String(opItem?.type || "").startsWith("create_") ||
+            String(opItem?.type || "") === "annotate_pointer",
+          );
+        if (executor && executor.id !== "dsa:generic" && !isDeclarativeSnapshot) {
           const primaryOp = allOperations[0] || { type: s.type || "update" };
           try {
             const execResult = executor.execute(currentState, primaryOp, {
@@ -2028,10 +2363,24 @@ export class UniversalConceptIntelligenceEngine {
     }
 
     // Tier 1: Try optimizing raw steps into conceptual milestones ONLY if not authoritatively synthesized
+    // AND not already structured as an explicit multi-step visualLesson (which must maintain 1:1 playback parity).
     let activeSteps: any[] = rawSteps;
     let usedOptimized = false;
+    const hasExplicitVisualLessonSteps =
+      Boolean((effectiveProposal as any)?.visualLesson?.transformations?.length) ||
+      Boolean((effectiveProposal as any)?.visual_lesson?.transformations?.length) ||
+      rawSteps.every(
+        (s: any) =>
+          s &&
+          typeof s === "object" &&
+          (Array.isArray(s.operations) && s.operations.length > 0),
+      );
 
-    if (rawSteps.length > 0 && !wasSynthesized) {
+    if (
+      rawSteps.length > 0 &&
+      !wasSynthesized &&
+      !hasExplicitVisualLessonSteps
+    ) {
       try {
         const candidateMilestones = ConceptualJourneyOptimizer.optimize({
           concept: understanding.concept,
@@ -2122,7 +2471,7 @@ export class UniversalConceptIntelligenceEngine {
 
     const world: SemanticWorld = {
       entities: Array.from(allWorldEntities.values()),
-      relationships: candidateRelationships,
+      relationships: Array.from(allWorldRels.values()),
       properties: {},
       states,
       rules: [],
@@ -2332,6 +2681,7 @@ export class UniversalConceptIntelligenceEngine {
     const timeline = compileAuthoritativeTimeline(activeModel, {
       prompt,
       milestones: activeSteps,
+      viewport: options?.viewport,
     });
     timeline.milestones = activeSteps;
 
@@ -2525,23 +2875,42 @@ export class UniversalConceptIntelligenceEngine {
     model: AuthoritativeSemanticModel,
   ) {
     const inv = model.invariants[0];
-    const question = `Which fundamental invariant must remain true throughout ${model.problem.objective}?`;
+    const rawObjective = model.problem.objective || model.problem.question || "this concept";
+    const shortTopic =
+      rawObjective.length > 64
+        ? `${rawObjective.slice(0, 64).replace(/\s+\S*$/, "")}`
+        : rawObjective;
+    const isAlgorithmic =
+      /\b(array|tree|bst|avl|heap|graph|sort|search|stack|queue|linked\s*list|hash|pointer|recursion|dp|dijkstra|bfs|dfs|hanoi)\b/i.test(
+        `${model.concept || ""} ${rawObjective}`,
+      );
+
+    const question = `Which core principle must remain true during "${shortTopic}"?`;
     const correctAnswer = inv
       ? inv.statement
-      : "Every consecutive state transition must preserve identity of continuing entities.";
+      : isAlgorithmic
+      ? "Every consecutive state transition must preserve structural invariants and entity identity."
+      : "Each stage follows a directional cause-and-effect pathway connecting inputs to outputs.";
 
-    const options = [
-      correctAnswer,
-      "Nodes must never change their states",
-      "Pointers must always point in reverse order",
-      "Operations must execute without checking constraints",
-    ];
+    const options = isAlgorithmic
+      ? [
+          correctAnswer,
+          "Nodes must never change their states",
+          "Pointers must always point in reverse order",
+          "Operations must execute without checking constraints",
+        ]
+      : [
+          correctAnswer,
+          "Stages occur in an arbitrary order with no directional flow",
+          "Components operate in isolation without exchanging matter, energy, or signals",
+          "Outputs bypass intermediate stages and return unchanged",
+        ];
 
     return {
       question,
       options,
       correctIndex: 0,
-      explanation: `Correct: "${correctAnswer}" is an essential correctness invariant of this concept.`,
+      explanation: `Correct: "${correctAnswer}" is an essential correctness principle of this concept.`,
     };
   }
 
@@ -2658,5 +3027,26 @@ export class UniversalConceptIntelligenceEngine {
     });
 
     return list;
+  }
+
+  /**
+   * Phase IV AI-Native Visual Composition entry point:
+   * Dynamically decomposes an arbitrary question, selects appropriate visual
+   * elements from VisualElementRegistry, grounds deterministic algorithms,
+   * validates, and returns a synchronized VisualLesson + CompiledTimeline.
+   */
+  public static composeVisualization(question: string, depth?: "brief" | "standard" | "deep") {
+    return composeConceptVisualization({
+      question,
+      depth,
+      deterministicSolver: (q: string) => {
+        try {
+          const result = UniversalConceptIntelligenceEngine.processQuestion(q);
+          return (result as any)?.visualLesson ?? (result as any)?.lesson ?? null;
+        } catch {
+          return null;
+        }
+      },
+    });
   }
 }

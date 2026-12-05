@@ -423,6 +423,12 @@ export class VisualCapabilityRegistry {
 
     // 2. Semantic role aliases
     if (
+      /\b(queue|queueitem|queue_element|queue-element|fifo)\b/i.test(q) ||
+      /\b(front|back)\b/i.test(q) && q.includes("queue")
+    ) {
+      return this.get("QueueItem") || this.get("Cell") || this.get("Array")!;
+    }
+    if (
       /\b(callframe|callstack|activation|activation frame|call stack|stackframe)\b/i.test(
         q,
       )

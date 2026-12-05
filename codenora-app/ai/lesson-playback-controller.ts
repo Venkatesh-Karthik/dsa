@@ -15,16 +15,19 @@ import { CaptureUpdateAction } from "@excalidraw/element";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 
 import { reconcileSceneState } from "./scene-reconciler";
+import { reconcileWithManualOverrides } from "./canvas-semantic-sync";
 import {
   animateSceneTransition,
   cancelActiveSceneAnimation,
 } from "./scene-animation";
-import { focusOnElements } from "./ai-canvas";
+import { focusOnElements, type ViewportSafeOffsets } from "./ai-canvas";
 
-import type {
-  CompiledTimeline,
-  TransformationMeta,
+import {
+  relayoutCompiledTimeline,
+  type CompiledTimeline,
+  type TransformationMeta,
 } from "./transformation-timeline";
+import type { CanvasViewportConstraints } from "./layout-engine";
 import type { SceneState } from "./scene-state";
 import type { TeachingMoment } from "./teaching-moment";
 import type { VoiceExplanationEngine } from "./voice/voice-explanation-engine";
@@ -43,6 +46,7 @@ export interface LessonPlaybackState {
   currentMeta?: TransformationMeta;
   currentMoment?: TeachingMoment;
   voiceEnabled?: boolean;
+  lastError?: string | null;
 }
 
 export type PlaybackStateListener = (state: LessonPlaybackState) => void;
@@ -64,24 +68,27 @@ export class LessonPlaybackController {
   private playbackSessionId: number = 0;
   private voiceEngine: VoiceExplanationEngine | null = null;
   private voiceEnabled: boolean = true;
+  private isBranchMounted: boolean = false;
+  private lastError: string | null = null;
   private listeners = new Set<PlaybackStateListener>();
+  private viewportConstraints?: CanvasViewportConstraints;
 
   constructor(
     excalidrawAPI: ExcalidrawImperativeAPI,
     timeline: CompiledTimeline,
     initialIndex: number = 0,
     voiceEngine?: VoiceExplanationEngine | null,
+    viewportConstraints?: CanvasViewportConstraints,
   ) {
     this.excalidrawAPI = excalidrawAPI;
     this.timeline = timeline;
-    this.currentIndex = Math.max(
-      0,
-      Math.min(initialIndex, timeline.states.length - 1),
-    );
+    const maxIdx = Math.max(0, timeline.states.length - 1);
+    this.currentIndex = Math.max(0, Math.min(initialIndex, maxIdx));
     this.pendingTargetIndex = this.currentIndex;
     this.authoritativeState = this.timeline.states[this.currentIndex];
     this.timeline.currentIndex = this.currentIndex;
     this.voiceEngine = voiceEngine ?? null;
+    this.viewportConstraints = viewportConstraints;
   }
 
   // ============================================================================
@@ -113,7 +120,15 @@ export class LessonPlaybackController {
       currentMeta: this.timeline.meta[effectiveIdx],
       currentMoment: this.timeline.moments?.[effectiveIdx],
       voiceEnabled: this.voiceEnabled,
+      lastError: this.lastError,
     };
+  }
+
+  public clearError(): void {
+    if (this.lastError !== null) {
+      this.lastError = null;
+      this.emitStateChange();
+    }
   }
 
   public getCurrentMoment(): TeachingMoment | undefined {
@@ -182,7 +197,7 @@ export class LessonPlaybackController {
    * Renders the initial state of the lesson onto the canvas immediately.
    */
   public renderInitial(focusViewport: boolean = true): void {
-    if (this.excalidrawAPI.isDestroyed) {
+    if (this.excalidrawAPI.isDestroyed || this.timeline.states.length === 0) {
       return;
     }
 
@@ -190,24 +205,31 @@ export class LessonPlaybackController {
     const targetMoment = this.timeline.moments?.[this.currentIndex];
     const targetState =
       targetMoment?.visualState ?? this.timeline.states[this.currentIndex];
+    if (!targetState) {
+      return;
+    }
     const currentElements =
       this.excalidrawAPI.getSceneElementsIncludingDeleted();
 
     const isFinalStep = this.currentIndex === this.timeline.states.length - 1;
-    const reconcileRes = reconcileSceneState(
+    const reconcileRes = reconcileWithManualOverrides({
       targetState,
       currentElements,
-      this.timeline.lessonId,
+      lessonId: this.timeline.lessonId,
       isFinalStep,
-    );
+      overrides: this.timeline.manualOverrides,
+      stepIndex: this.currentIndex,
+    });
 
     this.excalidrawAPI.updateScene({
       elements: reconcileRes.elements,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      captureUpdate: CaptureUpdateAction.NEVER,
     });
 
     this.authoritativeState = targetState;
     this.pendingTargetIndex = this.currentIndex;
+    this.isBranchMounted = false;
+    this.lastError = null;
     if (focusViewport) {
       this.focusActiveElements();
     }
@@ -335,14 +357,17 @@ export class LessonPlaybackController {
       const currentElements =
         this.excalidrawAPI.getSceneElementsIncludingDeleted();
 
-      // 4. Reconcile complete target SceneState against current elements
+      // 4. Reconcile complete target SceneState against current elements while preserving manual edits
       const isFinalStep = targetIndex === this.timeline.states.length - 1;
-      const reconcileRes = reconcileSceneState(
+      const reconcileRes = reconcileWithManualOverrides({
         targetState,
+        previousState: this.timeline.states[this.currentIndex],
         currentElements,
-        this.timeline.lessonId,
+        lessonId: this.timeline.lessonId,
         isFinalStep,
-      );
+        overrides: this.timeline.manualOverrides,
+        stepIndex: targetIndex,
+      });
 
       if (animate) {
         const baseDuration = 380;
@@ -379,8 +404,13 @@ export class LessonPlaybackController {
         `[COGNORA][TRANSITION] Exception during transition to index ${targetIndex}:`,
         err,
       );
-      // Fallback: atomically commit target state without throwing unhandled exceptions
-      this.commitTransition(targetIndex, targetState);
+      // Safely roll back pending index and halt active playback without advancing onto broken state
+      this.lastError =
+        err instanceof Error ? err.message : "Failed to render visual transition.";
+      this.pendingTargetIndex = this.currentIndex;
+      this.clearPlaybackTimers();
+      this.status = "IDLE";
+      this.emitStateChange();
     }
   }
 
@@ -395,9 +425,12 @@ export class LessonPlaybackController {
     this.pendingTargetIndex = targetIndex;
     this.authoritativeState = targetState;
     this.timeline.currentIndex = targetIndex;
+    this.isBranchMounted = false;
+    this.lastError = null;
     this.status = nextStatus;
 
-    // Viewport camera is NEVER moved on transitions; scenes transform strictly in place
+    // Auto-frame camera only when active elements clip behind chrome or overflow screen bounds
+    this.ensureActiveElementsInSafeViewport();
     this.emitStateChange();
 
     console.log(
@@ -428,9 +461,10 @@ export class LessonPlaybackController {
       false,
     );
     this.authoritativeState = moment.visualState;
+    this.isBranchMounted = true;
     this.excalidrawAPI.updateScene({
       elements: reconcileRes.elements,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      captureUpdate: CaptureUpdateAction.NEVER,
     });
     this.emitStateChange();
   }
@@ -649,6 +683,12 @@ export class LessonPlaybackController {
 
   public pause(): void {
     this.playbackSessionId++;
+    if (this.status === "TRANSITIONING") {
+      this.transitionId++;
+      cancelActiveSceneAnimation();
+      this.pendingTargetIndex = this.currentIndex;
+      this.timeline.currentIndex = this.currentIndex;
+    }
     this.clearPlaybackTimers();
     if (this.voiceEngine) {
       this.voiceEngine.pause();
@@ -672,6 +712,12 @@ export class LessonPlaybackController {
 
   public stop(): void {
     this.playbackSessionId++;
+    if (this.status === "TRANSITIONING") {
+      this.transitionId++;
+      cancelActiveSceneAnimation();
+    }
+    this.pendingTargetIndex = this.currentIndex;
+    this.timeline.currentIndex = this.currentIndex;
     this.clearPlaybackTimers();
     if (this.voiceEngine) {
       this.voiceEngine.stop();
@@ -682,15 +728,24 @@ export class LessonPlaybackController {
 
   public replay(): void {
     this.stop();
-    this.seek(0, false);
+    if (this.timeline.states.length === 0) {
+      return;
+    }
+    if (this.currentIndex !== 0 || this.isBranchMounted) {
+      this.executeTransition(0, false);
+    } else {
+      this.renderInitial(false);
+    }
     this.play();
   }
 
   public setSpeed(speed: number): void {
     this.speed = Math.max(0.5, Math.min(3, speed));
     if (this.status === "PLAYING") {
-      this.pause();
-      this.play();
+      this.playbackSessionId++;
+      this.clearPlaybackTimers();
+      this.coordinateCurrentPlaybackStep();
+      this.emitStateChange();
     } else {
       this.emitStateChange();
     }
@@ -722,6 +777,9 @@ export class LessonPlaybackController {
       state ??
       this.timeline.states[this.pendingTargetIndex] ??
       this.authoritativeState;
+    if (!effectiveState || !effectiveState.graph) {
+      return;
+    }
     const currentElements =
       this.excalidrawAPI.getSceneElementsIncludingDeleted();
     const reconcileRes = reconcileSceneState(
@@ -732,17 +790,114 @@ export class LessonPlaybackController {
 
     this.excalidrawAPI.updateScene({
       elements: reconcileRes.elements,
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      captureUpdate: CaptureUpdateAction.NEVER,
     });
 
     this.authoritativeState = effectiveState;
     this.currentIndex = this.pendingTargetIndex;
     this.timeline.currentIndex = this.currentIndex;
+    this.isBranchMounted = false;
+    this.lastError = null;
     this.status = this.playbackTimer ? "PLAYING" : "IDLE";
 
     // Camera is not moved during self-healing reconciliation
     this.emitStateChange();
     console.log(`[COGNORA][RECONCILE] canvas repaired to authoritative state`);
+  }
+
+  /**
+   * Adapts layout geometry across the active timeline to match new viewport or panel
+   * dimensions without altering semantic states, annotations, or current step index.
+   */
+  public updateViewportConstraints(viewport: CanvasViewportConstraints): void {
+    if (this.excalidrawAPI.isDestroyed) {
+      return;
+    }
+    this.viewportConstraints = viewport;
+    relayoutCompiledTimeline(this.timeline, viewport);
+    this.reconcileSceneToState(this.timeline.states[this.currentIndex]);
+    this.focusActiveElements();
+  }
+
+  private getSafeOffsets(): ViewportSafeOffsets {
+    const appState = this.excalidrawAPI.getAppState?.();
+    const viewW =
+      appState && typeof appState.width === "number" && appState.width > 0
+        ? appState.width
+        : 1200;
+    const viewH =
+      appState && typeof appState.height === "number" && appState.height > 0
+        ? appState.height
+        : 760;
+    const top = this.viewportConstraints?.topInset ?? 108;
+    const right = this.viewportConstraints?.rightInset ?? 28;
+    const bottom = this.viewportConstraints?.bottomInset ?? 148;
+    const left = this.viewportConstraints?.leftInset ?? 88;
+    return {
+      top: Math.min(top, Math.round(viewH * 0.2)),
+      right: Math.min(right, Math.round(viewW * 0.12)),
+      bottom: Math.min(bottom, Math.round(viewH * 0.22)),
+      left: Math.min(left, Math.round(viewW * 0.14)),
+    };
+  }
+
+  private ensureActiveElementsInSafeViewport(): void {
+    if (this.excalidrawAPI.isDestroyed) {
+      return;
+    }
+    const visible = this.excalidrawAPI
+      .getSceneElementsIncludingDeleted()
+      .filter(
+        (el) =>
+          !el.isDeleted &&
+          el.customData?.isAiTeaching &&
+          el.customData?.lessonId === this.timeline.lessonId,
+      );
+    if (visible.length === 0) {
+      return;
+    }
+
+    const appState = this.excalidrawAPI.getAppState?.();
+    if (
+      !appState ||
+      typeof appState.width !== "number" ||
+      typeof appState.height !== "number" ||
+      !appState.width ||
+      !appState.height
+    ) {
+      return;
+    }
+
+    const offsets = this.getSafeOffsets();
+    const zoom = appState.zoom?.value || 1;
+    const scrollX = appState.scrollX || 0;
+    const scrollY = appState.scrollY || 0;
+
+    let minScreenX = Infinity;
+    let maxScreenX = -Infinity;
+    let minScreenY = Infinity;
+    let maxScreenY = -Infinity;
+
+    for (const el of visible) {
+      const sx1 = (el.x + scrollX) * zoom;
+      const sy1 = (el.y + scrollY) * zoom;
+      const sx2 = (el.x + (el.width || 0) + scrollX) * zoom;
+      const sy2 = (el.y + (el.height || 0) + scrollY) * zoom;
+      minScreenX = Math.min(minScreenX, Math.min(sx1, sx2));
+      maxScreenX = Math.max(maxScreenX, Math.max(sx1, sx2));
+      minScreenY = Math.min(minScreenY, Math.min(sy1, sy2));
+      maxScreenY = Math.max(maxScreenY, Math.max(sy1, sy2));
+    }
+
+    const clipsChrome =
+      minScreenX < (offsets.left ?? 100) - 6 ||
+      maxScreenX > appState.width - (offsets.right ?? 28) + 6 ||
+      minScreenY < (offsets.top ?? 156) - 6 ||
+      maxScreenY > appState.height - (offsets.bottom ?? 232) + 6;
+
+    if (clipsChrome) {
+      focusOnElements(this.excalidrawAPI, visible, "scale-down", offsets);
+    }
   }
 
   private focusActiveElements(): void {
@@ -756,7 +911,12 @@ export class LessonPlaybackController {
       );
 
     if (visible.length > 0) {
-      focusOnElements(this.excalidrawAPI, visible);
+      focusOnElements(
+        this.excalidrawAPI,
+        visible,
+        "contain",
+        this.getSafeOffsets(),
+      );
     }
   }
 
@@ -764,8 +924,8 @@ export class LessonPlaybackController {
    * Cleans up timers and active listeners on unmount.
    */
   public destroy(): void {
+    this.listeners.clear();
     this.stop();
     cancelActiveSceneAnimation();
-    this.listeners.clear();
   }
 }

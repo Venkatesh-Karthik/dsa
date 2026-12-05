@@ -5,7 +5,7 @@
  * Encapsulates primitive creation and in-place updates while preserving stable element identities.
  */
 
-import { newElementWith } from "@excalidraw/element";
+import { newElement, newElementWith, newTextElement } from "@excalidraw/element";
 
 import type {
   ExcalidrawElement,
@@ -17,9 +17,17 @@ import { createGraphNode } from "./graph-node";
 import { createArrayCell } from "./array-cell";
 import { createLinkedListNode } from "./linked-list-node";
 import { createCallFrame } from "./call-frame";
-import { createGenericEntity } from "./generic-entity";
+import {
+  createGenericEntity,
+  computeGenericEntityDimensions,
+} from "./generic-entity";
 import { createAnnotationPrimitive } from "./annotation-primitive";
-import { createTablePrimitive, updateTablePrimitive } from "./table-primitive";
+import { createTablePrimitive, updateTablePrimitive, type TableVariant } from "./table-primitive";
+import { createShapePrimitive, updateShapePrimitive, type AnyShapeKind } from "./shape-library";
+import { createContainerPrimitive, createSwimlanePrimitive, updateContainerPrimitive, updateSwimlanePrimitive, type ContainerVariant } from "./container-swimlane";
+import { createTimelinePrimitive, updateTimelinePrimitive, type TimelineVariant } from "./timeline-primitive";
+import { createVisualElementByType } from "../visual-elements/canvas-element-inserter";
+import { VisualElementRegistry } from "../visual-elements/element-registry";
 import { TOKENS, mapSemanticStateToNodeTokens } from "./design-tokens";
 
 import type { LayoutPoint } from "../layout-engine";
@@ -180,16 +188,24 @@ export function createVisualPrimitive(
         (entity.properties?.diameter as number | undefined) ??
         TOKENS.GEOMETRY.nodeDiameter;
       const cleanLabel = sanitizeDisplayLabel(
-        entity.value,
+        entity.label ?? entity.value,
         entity.label,
         rawId,
       );
+      const rawVal =
+        entity.value !== undefined && entity.value !== null
+          ? String(entity.value).trim()
+          : "";
+      const distinctValue =
+        rawVal.length > 0 && rawVal.toLowerCase() !== cleanLabel.trim().toLowerCase()
+          ? (entity.value as string | number)
+          : undefined;
       primitive = createGraphNode({
         id: rawId,
         x: pos.x,
         y: pos.y,
         label: cleanLabel,
-        value: entity.value as string | number | undefined,
+        value: distinctValue,
         highlight,
         diameter,
       });
@@ -860,10 +876,118 @@ export function createVisualPrimitive(
       break;
     }
 
+    case "Shape":
+    case "FlowchartNode": {
+      const shapeKind = (
+        (entity.properties?.shapeKind as string) ||
+        (entity.properties?.elementType as string) ||
+        (entity.primitiveType === "FlowchartNode" ? "fc_process" : "rectangle")
+      ) as AnyShapeKind;
+      primitive = createShapePrimitive({
+        id: rawId,
+        x: pos.x,
+        y: pos.y,
+        width: entity.properties?.width as number | undefined,
+        height: entity.properties?.height as number | undefined,
+        shapeKind,
+        label: sanitizeDisplayLabel(entity.value, entity.label, rawId),
+        highlight: Boolean(highlight),
+      });
+      break;
+    }
+
+    case "Swimlane": {
+      primitive = createSwimlanePrimitive({
+        id: rawId,
+        x: pos.x,
+        y: pos.y,
+        title: sanitizeDisplayLabel(entity.value, entity.label, rawId),
+        orientation:
+          (entity.properties?.orientation as "horizontal" | "vertical") || "horizontal",
+        lanes: entity.properties?.lanes as any,
+      });
+      break;
+    }
+
+    case "Timeline": {
+      primitive = createTimelinePrimitive({
+        id: rawId,
+        x: pos.x,
+        y: pos.y,
+        variant: (entity.properties?.variant as TimelineVariant) || "timeline_horizontal",
+        title: sanitizeDisplayLabel(entity.value, entity.label, rawId),
+        items: entity.properties?.items as any,
+        progress: entity.properties?.progress as number | undefined,
+      });
+      break;
+    }
+
     case "GenericEntity":
     default: {
-      const width = (entity.properties?.width as number | undefined) ?? 120;
-      const height = (entity.properties?.height as number | undefined) ?? 60;
+      if (VisualElementRegistry.has(entity.primitiveType)) {
+        const created = createVisualElementByType(entity.primitiveType, {
+          ...(entity.properties || {}),
+          id: rawId,
+          x: pos.x,
+          y: pos.y,
+          label: sanitizeDisplayLabel(entity.value, entity.label, rawId),
+        });
+        if (created) {
+          primitive = {
+            primaryElement: created.primaryElement,
+            allElements: created.allElements,
+          };
+          break;
+        }
+      }
+      if (entity.primitiveType === "Table" || entity.properties?.variant) {
+        const tableRes = createTablePrimitive({
+          id: rawId,
+          x: pos.x,
+          y: pos.y,
+          variant: entity.properties?.variant as TableVariant | undefined,
+          tableName: sanitizeDisplayLabel(entity.value, entity.label, rawId),
+          columns: entity.properties?.columns as any,
+          rows: entity.properties?.rows as any,
+        });
+        primitive = {
+          primaryElement: tableRes.primaryElement,
+          allElements: tableRes.allElements,
+        };
+        break;
+      }
+      if (entity.properties?.containerVariant) {
+        const contRes = createContainerPrimitive({
+          id: rawId,
+          x: pos.x,
+          y: pos.y,
+          width: entity.properties?.width as number | undefined,
+          height: entity.properties?.height as number | undefined,
+          variant: entity.properties?.containerVariant as ContainerVariant,
+          title: sanitizeDisplayLabel(entity.value, entity.label, rawId),
+        });
+        primitive = {
+          primaryElement: contRes.primaryElement,
+          allElements: contRes.allElements,
+        };
+        break;
+      }
+      const cleanLabel = sanitizeDisplayLabel(entity.value, entity.label, rawId);
+      const role = entity.semanticRole;
+      const maxChars =
+        role === "summary" || role === "legend" ? 52 : 34;
+      const baseW = (entity.properties?.width as number | undefined) ?? 140;
+      const baseH = (entity.properties?.height as number | undefined) ?? 64;
+      const dims = computeGenericEntityDimensions(
+        cleanLabel,
+        baseW,
+        baseH,
+        maxChars,
+      );
+      const width =
+        (entity.properties?.width as number | undefined) ?? dims.width;
+      const height =
+        (entity.properties?.height as number | undefined) ?? dims.height;
       const shape =
         (entity.properties?.shape as
           | "rectangle"
@@ -877,7 +1001,7 @@ export function createVisualPrimitive(
         y: pos.y,
         width,
         height,
-        label: sanitizeDisplayLabel(entity.value, entity.label, rawId),
+        label: dims.wrappedLabel,
         shape,
         highlight,
         role: entity.semanticRole,
@@ -922,6 +1046,75 @@ export function updateVisualPrimitive(
 ): ExcalidrawElement[] {
   if (existingElements.length === 0) {
     return [];
+  }
+
+  // If Shape / FlowchartNode / Swimlane / Timeline / Container, delegate to specialized updaters
+  if (
+    entity.primitiveType === "Shape" ||
+    entity.primitiveType === "FlowchartNode"
+  ) {
+    return updateShapePrimitive(existingElements, {
+      x: targetPos.x,
+      y: targetPos.y,
+      label: sanitizeDisplayLabel(entity.value, entity.label, entity.id),
+      highlight: Boolean(entity.properties?.highlight),
+    });
+  }
+  if (entity.primitiveType === "Swimlane") {
+    return updateSwimlanePrimitive(existingElements, {
+      x: targetPos.x,
+      y: targetPos.y,
+    });
+  }
+  if (entity.primitiveType === "Timeline") {
+    return updateTimelinePrimitive(existingElements, {
+      x: targetPos.x,
+      y: targetPos.y,
+    });
+  }
+  if (entity.properties?.containerVariant) {
+    return updateContainerPrimitive(existingElements, {
+      x: targetPos.x,
+      y: targetPos.y,
+      title: sanitizeDisplayLabel(entity.value, entity.label, entity.id),
+    });
+  }
+  const registeredType = VisualElementRegistry.has(entity.primitiveType)
+    ? entity.primitiveType
+    : typeof entity.properties?.elementType === "string" &&
+      VisualElementRegistry.has(entity.properties.elementType)
+    ? entity.properties.elementType
+    : null;
+  if (registeredType) {
+    const updated = createVisualElementByType(registeredType, {
+      ...(entity.properties || {}),
+      id: entity.id,
+      x: targetPos.x,
+      y: targetPos.y,
+      label: sanitizeDisplayLabel(entity.value, entity.label, entity.id),
+    });
+    if (updated) {
+      const prevPrimary = existingElements[0];
+      const lessonId = prevPrimary?.customData?.lessonId;
+      const existingByDslId = new Map<string, ExcalidrawElement>();
+      for (const prev of existingElements) {
+        const key = (prev.customData?.dslId as string) || prev.id;
+        existingByDslId.set(key, prev);
+      }
+      return updated.allElements.map((el) => {
+        const dslKey = (el.customData?.dslId as string) || el.id;
+        const matched = existingByDslId.get(dslKey);
+        return newElementWith(el as any, {
+          ...(matched ? { id: matched.id } : {}),
+          isDeleted: false,
+          customData: {
+            ...(el.customData || {}),
+            ...(lessonId ? { lessonId } : {}),
+            isAiTeaching: true,
+          },
+        });
+      });
+    }
   }
 
   // If Table, delegate to updateTablePrimitive for coherent multi-element update
@@ -969,29 +1162,102 @@ export function updateVisualPrimitive(
 
   const highlight = entity.properties?.highlight as string | undefined;
   const style = mapSemanticStateToNodeTokens(highlight);
-  const newText = sanitizeDisplayLabel(entity.value, entity.label, entity.id);
+  const rawDisplayLabel = sanitizeDisplayLabel(
+    entity.value,
+    entity.label,
+    entity.id,
+  );
+  const isFixedPrimitive =
+    entity.primitiveType === "TreeNode" ||
+    entity.primitiveType === "GraphNode" ||
+    entity.primitiveType === "ArrayCell" ||
+    entity.primitiveType === "QueueItem" ||
+    entity.primitiveType === "LinkedListNode" ||
+    entity.primitiveType === "StackFrame" ||
+    entity.primitiveType === "CallFrame" ||
+    entity.primitiveType === "Annotation" ||
+    entity.primitiveType === "Callout" ||
+    entity.primitiveType === "CircleNode" ||
+    entity.primitiveType === "StateNode";
 
-  return existingElements.map((el) => {
+  const isSummaryRole =
+    entity.semanticRole === "summary" || entity.semanticRole === "legend";
+  const isSummaryOrBanner =
+    isSummaryRole ||
+    ((entity.properties?.width as number | undefined) ?? 0) >= 360;
+  const genericDims = !isFixedPrimitive
+    ? computeGenericEntityDimensions(
+        rawDisplayLabel,
+        Math.max(
+          (entity.properties?.width as number | undefined) ?? 140,
+          140,
+        ),
+        Math.max(
+          (entity.properties?.height as number | undefined) ?? 64,
+          64,
+        ),
+        isSummaryOrBanner ? 52 : 34,
+      )
+    : null;
+  const newText = genericDims ? genericDims.wrappedLabel : rawDisplayLabel;
+
+  const balanceFactor =
+    entity.primitiveType === "TreeNode"
+      ? (entity.properties?.balanceFactor as number | undefined)
+      : undefined;
+  const badgeTextProp =
+    entity.primitiveType === "TreeNode"
+      ? (entity.properties?.badge as string | undefined)
+      : undefined;
+  const badgeContent =
+    balanceFactor !== undefined
+      ? `BF: ${balanceFactor > 0 ? `+${balanceFactor}` : balanceFactor}`
+      : badgeTextProp;
+  const isImbalanced =
+    balanceFactor !== undefined && Math.abs(balanceFactor) > 1;
+  const badgeBg = isImbalanced ? "#ef4444" : "#475569";
+
+  let hasBadgeRect = false;
+  let hasBadgeText = false;
+
+  const updatedElements = existingElements.map((el) => {
     const updates: Record<string, unknown> = {
       x: el.x + dx,
       y: el.y + dy,
       isDeleted: false,
     };
 
-    // Update style on shape elements
-    if (el.type !== "text" && el.type !== "arrow" && el.type !== "line") {
+    const subRole = el.customData?.subRole;
+
+    if (subRole === "badge") {
+      hasBadgeRect = true;
+      updates.strokeColor = badgeBg;
+      updates.backgroundColor = badgeBg;
+      updates.isDeleted = !badgeContent;
+    } else if (subRole === "badge-text") {
+      hasBadgeText = true;
+      updates.text = badgeContent || "";
+      updates.strokeColor = "#ffffff";
+      updates.isDeleted = !badgeContent;
+    } else if (el.type !== "text" && el.type !== "arrow" && el.type !== "line") {
+      // Update style on shape elements
       updates.strokeColor = style.stroke;
       updates.backgroundColor = style.fill;
       updates.strokeWidth = style.strokeWidth;
+      if (genericDims && el.id === primaryEl.id) {
+        updates.width = genericDims.width;
+        updates.height = genericDims.height;
+      }
     }
 
     // Update text content on label elements
-    if (el.type === "text" && newText != null) {
+    if (el.type === "text" && subRole !== "badge-text" && newText != null) {
       const textEl = el as ExcalidrawTextElement;
-      const subRole = textEl.customData?.subRole;
       if (subRole === "index") {
         if (entity.properties?.index !== undefined) {
-          updates.text = String(entity.properties.index);
+          const idxStr = String(entity.properties.index);
+          updates.text = idxStr;
+          updates.originalText = idxStr;
         }
       } else if (subRole === "label") {
         const cleanName = sanitizeDisplayLabel(
@@ -999,11 +1265,22 @@ export function updateVisualPrimitive(
           entity.label,
           entity.id,
         );
-        updates.text = cleanName || newText;
+        const nextLabelText = cleanName || newText;
+        updates.text = nextLabelText;
+        updates.originalText = nextLabelText;
         updates.strokeColor = style.textPrimary;
       } else if (!textEl.customData?.isSecondary || subRole === "value") {
         updates.text = newText;
+        updates.originalText = newText;
         updates.strokeColor = style.textPrimary;
+        if (genericDims) {
+          const textW = Math.max(20, genericDims.width - 36);
+          const textH = Math.max(20, genericDims.height - 28);
+          updates.x = targetPos.x + Math.round((genericDims.width - textW) / 2);
+          updates.y = targetPos.y + Math.round((genericDims.height - textH) / 2);
+          updates.width = textW;
+          updates.height = textH;
+        }
       }
     }
 
@@ -1019,4 +1296,65 @@ export function updateVisualPrimitive(
 
     return newElementWith(el, updates);
   });
+
+  if (
+    entity.primitiveType === "TreeNode" &&
+    badgeContent &&
+    (!hasBadgeRect || !hasBadgeText)
+  ) {
+    const diameter = primaryEl.width || TOKENS.GEOMETRY.nodeDiameter;
+    const badgeWidth = 44;
+    const badgeHeight = 16;
+    const badgeX = targetPos.x + diameter - 14;
+    const badgeY = targetPos.y - 4;
+    const groupId = `${entity.id}-group`;
+
+    if (!hasBadgeRect) {
+      updatedElements.push(
+        newElement({
+          type: "rectangle",
+          x: badgeX,
+          y: badgeY,
+          width: badgeWidth,
+          height: badgeHeight,
+          strokeColor: badgeBg,
+          backgroundColor: badgeBg,
+          fillStyle: "solid",
+          roundness: { type: 3 },
+          groupIds: primaryEl.groupIds.length > 0 ? primaryEl.groupIds : [groupId],
+          customData: {
+            dslId: `${entity.id}-bf-badge`,
+            semanticId: entity.id,
+            subRole: "badge",
+            primitiveType: entity.primitiveType,
+            isAiTeaching: true,
+          },
+        }),
+      );
+    }
+    if (!hasBadgeText) {
+      updatedElements.push(
+        newTextElement({
+          text: badgeContent,
+          x: badgeX + badgeWidth / 2,
+          y: badgeY + badgeHeight / 2,
+          fontSize: 10,
+          fontFamily: TOKENS.TYPOGRAPHY.NodePrimary.fontFamily,
+          textAlign: "center",
+          verticalAlign: "middle",
+          strokeColor: "#ffffff",
+          groupIds: primaryEl.groupIds.length > 0 ? primaryEl.groupIds : [groupId],
+          customData: {
+            dslId: `${entity.id}-bf-lbl`,
+            semanticId: entity.id,
+            subRole: "badge-text",
+            primitiveType: entity.primitiveType,
+            isAiTeaching: true,
+          },
+        }),
+      );
+    }
+  }
+
+  return updatedElements;
 }

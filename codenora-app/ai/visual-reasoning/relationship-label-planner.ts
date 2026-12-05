@@ -89,9 +89,9 @@ export function planRelationshipLabel(params: {
     return null;
   }
 
-  // 1. Sanitize & Compress Payload
+  // 1. Sanitize & Compress Payload (allow full concise protocol/edge labels up to 36 chars without ellipsis)
   const sanitized = sanitizeVisualText(rawLabel);
-  const compressed = compressSemanticPayload(sanitized, 20);
+  const compressed = compressSemanticPayload(sanitized, 36);
   const displayText = compressed.subtitle
     ? `${compressed.title}\n${compressed.subtitle}`
     : compressed.title;
@@ -99,7 +99,7 @@ export function planRelationshipLabel(params: {
   // 2. Measure content dimensions with accurate MONO font metrics
   const lines = displayText.split("\n");
   const maxLineChars = Math.max(...lines.map((l) => l.length), 1);
-  const textWidth = Math.max(36, maxLineChars * 10.5 + 8);
+  const textWidth = Math.max(32, Math.round(maxLineChars * 7.8 + 8));
   const textHeight = lines.length > 1 ? 34 : 22;
   const pillW = textWidth + 14;
   const pillH = textHeight + 8;
@@ -182,6 +182,28 @@ export function planRelationshipLabel(params: {
   const normX = -edgeDy / edgeLen;
   const normY = edgeDx / edgeLen;
 
+  const samplePointAtFraction = (fraction: number): { x: number; y: number } => {
+    if (totalLength <= 0 || worldPoints.length < 2) {
+      return midPt;
+    }
+    let targetDist = totalLength * fraction;
+    for (let i = 0; i < segLengths.length; i++) {
+      if (targetDist <= segLengths[i]) {
+        const ratio = targetDist / (segLengths[i] || 1);
+        return {
+          x:
+            worldPoints[i].x +
+            (worldPoints[i + 1].x - worldPoints[i].x) * ratio,
+          y:
+            worldPoints[i].y +
+            (worldPoints[i + 1].y - worldPoints[i].y) * ratio,
+        };
+      }
+      targetDist -= segLengths[i];
+    }
+    return worldPoints[worldPoints.length - 1];
+  };
+
   candidates.push({
     cx: midPt.x,
     cy: midPt.y - pillH / 2 - 8,
@@ -216,6 +238,20 @@ export function planRelationshipLabel(params: {
     cost: 15,
     description: "mid-below",
   });
+
+  // Sample additional positions along the route (0.35, 0.65, 0.25, 0.75) with perpendicular shifts
+  for (const frac of [0.35, 0.65, 0.25, 0.75]) {
+    const pt = samplePointAtFraction(frac);
+    const distPenalty = Math.round(Math.abs(frac - 0.5) * 40);
+    for (const shift of [0, pillH / 2 + 10, -(pillH / 2 + 10), pillH * 1.5 + 14, -(pillH * 1.5 + 14)]) {
+      candidates.push({
+        cx: pt.x + normX * shift,
+        cy: pt.y + normY * shift,
+        cost: 16 + distPenalty + (shift === 0 ? 0 : 3),
+        description: `poly-${frac}-shift-${Math.round(shift)}`,
+      });
+    }
+  }
 
   candidates.push({
     cx: midPt.x + pillW / 2 + 10,
@@ -340,35 +376,42 @@ export function planRelationshipLabel(params: {
   candidates.sort((a, b) => a.cost - b.cost);
   let best = candidates[0];
 
-  // Hard safety guarantee: if best still collides, try clearance slots in order.
+  // Hard safety guarantee: if best still collides with nodes, obstacles, or existing labels, try clearance slots in order.
   const bestBox = getBoxForCenter(best.cx, best.cy);
+  const hasExistingLabelCollision = existingLabels.some((ex) =>
+    boxesOverlap(bestBox, ex, 4),
+  );
   if (
     boxesOverlap(bestBox, sourceBounds, 2) ||
     boxesOverlap(bestBox, targetBounds, 2) ||
-    obstacles.some((o) => boxesOverlap(bestBox, o, 2))
+    obstacles.some((o) => boxesOverlap(bestBox, o, 2)) ||
+    hasExistingLabelCollision
   ) {
-    const clearAboveCenter = { cx: midPt.x, cy: minY - pillH / 2 - 14 };
-    const clearBelowCenter = { cx: midPt.x, cy: maxY + pillH / 2 + 14 };
-    const clearRightCenter = { cx: maxX + pillW / 2 + 14, cy: midPt.y };
-    const clearLeftCenter = { cx: minX - pillW / 2 - 14, cy: midPt.y };
-
     const collidesAt = (cx: number, cy: number): boolean => {
       const b = getBoxForCenter(cx, cy);
       return (
         boxesOverlap(b, sourceBounds, 2) ||
         boxesOverlap(b, targetBounds, 2) ||
-        obstacles.some((o) => boxesOverlap(b, o, 2))
+        obstacles.some((o) => boxesOverlap(b, o, 2)) ||
+        existingLabels.some((ex) => boxesOverlap(b, ex, 4))
       );
     };
 
-    // Try each clearance slot; pick first that is truly collision-free
-    const fallbacks = [
-      clearAboveCenter,
-      clearBelowCenter,
-      clearRightCenter,
-      clearLeftCenter,
-    ];
-    let picked = clearBelowCenter; // last-resort default
+    // Sweep escalating clearance rows/columns + corridor shifts so multi-edge dense diagrams never collide
+    const fallbacks: Array<{ cx: number; cy: number }> = [];
+    for (const pad of [14, 34, 56, 80]) {
+      fallbacks.push(
+        { cx: midPt.x, cy: minY - pillH / 2 - pad },
+        { cx: midPt.x, cy: maxY + pillH / 2 + pad },
+        { cx: maxX + pillW / 2 + pad, cy: midPt.y },
+        { cx: minX - pillW / 2 - pad, cy: midPt.y },
+        { cx: midPt.x + pillW + pad, cy: midPt.y - pillH / 2 - pad },
+        { cx: midPt.x - pillW - pad, cy: midPt.y - pillH / 2 - pad },
+        { cx: midPt.x + pillW + pad, cy: midPt.y + pillH / 2 + pad },
+        { cx: midPt.x - pillW - pad, cy: midPt.y + pillH / 2 + pad },
+      );
+    }
+    let picked = { cx: midPt.x, cy: maxY + pillH / 2 + 80 };
     for (const fb of fallbacks) {
       if (!collidesAt(fb.cx, fb.cy)) {
         picked = fb;

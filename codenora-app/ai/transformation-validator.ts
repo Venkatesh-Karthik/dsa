@@ -722,12 +722,14 @@ export function validateTransformationTimeline(
     );
   }
 
-  // 2. Relationship reference integrity: auto-repair dangling relationships
+  // 2. Relationship & Annotation reference integrity: auto-repair dangling links & sanitize malformed numeric/table data
   for (let sIdx = 0; sIdx < timeline.states.length; sIdx++) {
     const state = timeline.states[sIdx];
     const relsToDelete: string[] = [];
     for (const [relId, rel] of state.graph.relationships) {
       if (
+        !rel.sourceEntityId ||
+        !rel.targetEntityId ||
         !state.graph.entities.has(rel.sourceEntityId) ||
         !state.graph.entities.has(rel.targetEntityId)
       ) {
@@ -740,6 +742,46 @@ export function validateTransformationTimeline(
         `State ${sIdx} auto-pruned dangling relationship '${relId}'.`,
       );
       repaired = true;
+    }
+
+    const annsToDelete: string[] = [];
+    for (const [annId, ann] of state.graph.annotations) {
+      if (ann.targetEntityId && !state.graph.entities.has(ann.targetEntityId)) {
+        annsToDelete.push(annId);
+      }
+    }
+    for (const annId of annsToDelete) {
+      state.graph.annotations.delete(annId);
+      warnings.push(
+        `State ${sIdx} auto-pruned dangling annotation '${annId}'.`,
+      );
+      repaired = true;
+    }
+
+    // Structured table/matrix bounds consistency
+    for (const [entId, ent] of state.graph.entities) {
+      if (ent.primitiveType === "Table") {
+        const rows = Array.isArray(ent.properties?.rows)
+          ? (ent.properties!.rows as unknown[])
+          : [];
+        const hlIdx = ent.properties?.highlightRowIndex;
+        if (
+          typeof hlIdx === "number" &&
+          (hlIdx < 0 || (rows.length > 0 && hlIdx >= rows.length))
+        ) {
+          ent.properties = {
+            ...ent.properties,
+            highlightRowIndex:
+              rows.length > 0
+                ? Math.max(0, Math.min(hlIdx, rows.length - 1))
+                : undefined,
+          };
+          warnings.push(
+            `State ${sIdx} clamped out-of-range highlightRowIndex on table '${entId}'.`,
+          );
+          repaired = true;
+        }
+      }
     }
   }
 
@@ -814,19 +856,42 @@ export function validateTransformationTimeline(
     }
   }
 
-  // Prune redundant duplicate states if auto-repaired
+  // Prune redundant duplicate states and keep states, meta, and moments 1:1 synchronized
   let finalTimeline = timeline;
   if (
     repaired &&
     statesToKeep.length > 1 &&
     statesToKeep.length < timeline.states.length
   ) {
-    const prunedStates = statesToKeep.map((idx) => timeline.states[idx]);
+    const prunedStates = statesToKeep.map((idx, newIdx) => ({
+      ...timeline.states[idx],
+      version: newIdx,
+    }));
     const prunedMeta = statesToKeep.map((idx) => timeline.meta[idx]);
+    const prunedMoments = timeline.moments
+      ? statesToKeep.map((idx, newIdx) => {
+          const origMoment = timeline.moments![idx];
+          const st = prunedStates[newIdx];
+          return origMoment
+            ? {
+                ...origMoment,
+                stepIndex: newIdx,
+                totalSteps: prunedStates.length,
+                worldVersion: newIdx,
+                beforeWorldVersion: newIdx > 0 ? newIdx - 1 : 0,
+                afterWorldVersion: newIdx,
+                beforeState: newIdx > 0 ? prunedStates[newIdx - 1] : st,
+                afterState: st,
+                visualState: st,
+              }
+            : origMoment;
+        })
+      : undefined;
     finalTimeline = {
       ...timeline,
       states: prunedStates,
       meta: prunedMeta,
+      ...(prunedMoments ? { moments: prunedMoments } : {}),
     };
   }
 

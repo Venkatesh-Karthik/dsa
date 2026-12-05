@@ -920,10 +920,18 @@ export class BubbleSortExecutor implements AlgorithmExecutor {
     const entA = entities.get(`arr-${idxA}`);
     const entB = entities.get(`arr-${idxB}`);
 
+    // Clear previous step highlights so tracking reflects only the active step
+    for (const ent of entities.values()) {
+      if (ent.properties?.highlight && ent.properties.highlight !== "success") {
+        delete ent.properties.highlight;
+      }
+    }
+
     let whatChanged = `Comparing index ${idxA} and ${idxB}.`;
 
     if (entA && entB) {
-      if (op.type === "swap" || (entA.value as number) > (entB.value as number)) {
+      const opType = String(op.type || "compare").toLowerCase();
+      if (opType === "swap") {
         const temp = entA.value;
         entA.value = entB.value;
         entA.label = String(entB.value);
@@ -931,7 +939,11 @@ export class BubbleSortExecutor implements AlgorithmExecutor {
         entB.label = String(temp);
         entA.properties.highlight = "accent";
         entB.properties.highlight = "accent";
-        whatChanged = `Swapped ${entB.value} and ${entA.value} because ${temp} > ${entA.value}.`;
+        whatChanged = `Swapped index ${idxA} (${entB.value}) and index ${idxB} (${entA.value}).`;
+      } else {
+        entA.properties.highlight = "warning";
+        entB.properties.highlight = "warning";
+        whatChanged = `Comparing index ${idxA} (${entA.value}) and index ${idxB} (${entB.value}).`;
       }
       affected.push(entA.id, entB.id);
     }
@@ -981,10 +993,174 @@ export class InsertionSortExecutor implements AlgorithmExecutor {
 export class MergeSortExecutor implements AlgorithmExecutor {
   public readonly id = "dsa:merge_sort";
   public readonly supportedConcepts = ["merge_sort"];
-  public canExecute(intent: NormalizedUserIntent) { return intent.concept === "merge_sort"; }
-  public initialize(intent: NormalizedUserIntent) { return new BubbleSortExecutor().initialize(intent); }
-  public execute(state: SemanticState, op: any, ctx?: any) { return new BubbleSortExecutor().execute(state, op, ctx); }
-  public validate(state: SemanticState) { return { valid: true, checks: [], errors: [] }; }
+
+  public canExecute(intent: NormalizedUserIntent): boolean {
+    return intent.concept === "merge_sort";
+  }
+
+  public initialize(intent: NormalizedUserIntent): SemanticState {
+    const rawVals =
+      intent.initialValues.length > 0
+        ? intent.initialValues.map((v) => Number(v)).filter((n) => !Number.isNaN(n))
+        : [38, 27, 43, 3, 9, 82, 10];
+    const arr = rawVals.length > 0 ? rawVals : [38, 27, 43, 3, 9, 82, 10];
+    const entities = new Map<string, Entity>();
+    const relationships = new Map<string, Relationship>();
+
+    arr.forEach((v, idx) => {
+      const id = `arr-${idx}`;
+      entities.set(id, {
+        id,
+        type: "ArrayElement",
+        label: String(v),
+        value: v,
+        semanticRole: "element",
+        properties: { index: idx },
+      });
+    });
+
+    return createSemanticState(0, "state-0", {
+      name: "Initial Array (Merge Sort)",
+      description: `Unsorted array [${arr.join(", ")}].`,
+      entities,
+      relationships,
+      properties: {
+        length: arr.length,
+        initialValues: [...arr],
+        phase: "divide",
+      },
+    });
+  }
+
+  public execute(state: SemanticState, op: any, ctx?: any): ExecutionResult {
+    const { entities, relationships } = cloneEntitiesAndRels(state);
+    const affected: string[] = [];
+
+    for (const ent of entities.values()) {
+      if (ent.properties?.highlight && ent.properties.highlight !== "found") {
+        delete ent.properties.highlight;
+      }
+    }
+
+    const opType = String(op?.type || op?.op || "update").toLowerCase();
+    let whatChanged = `Updated Merge Sort state (${opType}).`;
+
+    if (opType === "create_array" && Array.isArray(op?.elements)) {
+      entities.clear();
+      op.elements.forEach((el: any, idx: number) => {
+        const val = typeof el === "object" && el !== null ? el.value : el;
+        const id = `${op.id || "arr"}-${idx}`;
+        entities.set(id, {
+          id,
+          type: "ArrayElement",
+          label: String(val),
+          value: Number(val),
+          semanticRole: "element",
+          properties: {
+            index: idx,
+            highlight: typeof el === "object" && el !== null ? el.highlight : undefined,
+          },
+        });
+        affected.push(id);
+      });
+      whatChanged = `Updated array [${op.elements.map((e: any) => (typeof e === "object" && e !== null ? e.value : e)).join(", ")}].`;
+    } else if (opType === "merge" || opType === "sort") {
+      const indexed = Array.from(entities.values())
+        .filter((e) => e.type === "ArrayElement")
+        .sort((a, b) => Number(a.properties?.index ?? 0) - Number(b.properties?.index ?? 0));
+      const left = typeof op.left === "number" ? Math.max(0, op.left) : 0;
+      const right =
+        typeof op.right === "number"
+          ? Math.min(indexed.length - 1, op.right)
+          : indexed.length - 1;
+      const sliceVals = indexed
+        .slice(left, right + 1)
+        .map((e) => Number(e.value))
+        .sort((a, b) => a - b);
+
+      for (let i = 0; i < sliceVals.length; i++) {
+        const ent = indexed[left + i];
+        if (ent) {
+          ent.value = sliceVals[i];
+          ent.label = String(sliceVals[i]);
+          ent.properties = { ...(ent.properties || {}), highlight: "found" };
+          entities.set(ent.id, ent);
+          affected.push(ent.id);
+        }
+      }
+      whatChanged = `Merged sorted subarray [${left}..${right}] -> [${sliceVals.join(", ")}].`;
+    } else if (opType === "divide" || opType === "split") {
+      const left = typeof op.left === "number" ? Math.max(0, op.left) : 0;
+      const right = typeof op.right === "number" ? op.right : Math.max(0, entities.size - 1);
+      const mid = Math.floor((left + right) / 2);
+      for (const ent of entities.values()) {
+        const idx = Number(ent.properties?.index ?? -1);
+        if (idx >= left && idx <= mid) {
+          ent.properties = { ...(ent.properties || {}), highlight: "accent" };
+          affected.push(ent.id);
+        } else if (idx > mid && idx <= right) {
+          ent.properties = { ...(ent.properties || {}), highlight: "warning" };
+          affected.push(ent.id);
+        }
+      }
+      whatChanged = `Split subarray [${left}..${right}] at mid=${mid}.`;
+    }
+
+    const nextIndex = (state.index ?? 0) + 1;
+    const nextState = createSemanticState(nextIndex, `state-${nextIndex}`, {
+      name: ctx?.aiNarrative?.title || `Merge Sort Step ${nextIndex}`,
+      description: ctx?.aiNarrative?.explanation || whatChanged,
+      entities,
+      relationships,
+      properties: { ...state.properties, phase: opType },
+    });
+
+    const inv = this.validate(nextState);
+    return {
+      nextState,
+      operation: op,
+      affectedEntities: affected,
+      affectedRelationships: [],
+      whatChanged,
+      explanation: ctx?.aiNarrative?.explanation || whatChanged,
+      calculations: ctx?.aiNarrative?.calculations,
+      invariantChecks: inv.checks,
+      valid: inv.valid,
+      errors: inv.errors,
+    };
+  }
+
+  public validate(state: SemanticState): InvariantValidationResult {
+    const initial: number[] = Array.isArray(state.properties?.initialValues)
+      ? (state.properties.initialValues as number[])
+      : [];
+    const current = Array.from(state.entities.values())
+      .filter((e) => e.type === "ArrayElement")
+      .map((e) => Number(e.value))
+      .filter((n) => !Number.isNaN(n));
+    const errors: string[] = [];
+
+    if (initial.length > 0 && current.length !== initial.length) {
+      errors.push(`MergeSort element count mismatch: expected ${initial.length}, got ${current.length}`);
+    }
+    const exp = [...initial].sort((a, b) => a - b);
+    const act = [...current].sort((a, b) => a - b);
+    if (initial.length > 0 && exp.some((v, idx) => act[idx] !== v)) {
+      errors.push("MergeSort multiset invariant violated");
+    }
+
+    return {
+      valid: errors.length === 0,
+      checks: [
+        {
+          name: "MergeSort Multiset & Length Preservation",
+          passed: errors.length === 0,
+          details: { message: errors.join("; ") || "Preserved all elements" },
+        },
+      ],
+      errors,
+    };
+  }
 }
 
 export class QuickSortExecutor implements AlgorithmExecutor {
@@ -1352,8 +1528,12 @@ export class BfsExecutor implements AlgorithmExecutor {
   public readonly id = "dsa:bfs";
   public readonly supportedConcepts = ["bfs"];
   public canExecute(intent: NormalizedUserIntent) { return intent.concept === "bfs"; }
-  public initialize(intent: NormalizedUserIntent) { return new LinearSearchExecutor().initialize(intent); }
-  public execute(state: SemanticState, op: any, ctx?: any) { return new LinearSearchExecutor().execute(state, op, ctx); }
+  public initialize(intent: NormalizedUserIntent) {
+    return new GenericConceptualExecutor().initialize(intent);
+  }
+  public execute(state: SemanticState, op: any, ctx?: any) {
+    return new GenericConceptualExecutor().execute(state, op, ctx);
+  }
   public validate(state: SemanticState) { return { valid: true, checks: [], errors: [] }; }
 }
 
@@ -1361,8 +1541,12 @@ export class DfsExecutor implements AlgorithmExecutor {
   public readonly id = "dsa:dfs";
   public readonly supportedConcepts = ["dfs"];
   public canExecute(intent: NormalizedUserIntent) { return intent.concept === "dfs"; }
-  public initialize(intent: NormalizedUserIntent) { return new LinearSearchExecutor().initialize(intent); }
-  public execute(state: SemanticState, op: any, ctx?: any) { return new LinearSearchExecutor().execute(state, op, ctx); }
+  public initialize(intent: NormalizedUserIntent) {
+    return new GenericConceptualExecutor().initialize(intent);
+  }
+  public execute(state: SemanticState, op: any, ctx?: any) {
+    return new GenericConceptualExecutor().execute(state, op, ctx);
+  }
   public validate(state: SemanticState) { return { valid: true, checks: [], errors: [] }; }
 }
 

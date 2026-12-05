@@ -32,10 +32,31 @@ import { measureTextBounds } from "../layout-engine";
 
 import { TOKENS, PALETTE, FONT_FAMILY } from "./design-tokens";
 
+export type TableVariant =
+  | "standard"
+  | "comparison"
+  | "matrix"
+  | "decision"
+  | "truth"
+  | "frequency"
+  | "trace"
+  | "state_transition"
+  | "io"
+  | "summary"
+  | "ranking"
+  | "timeline";
+
+export interface TableCellHighlight {
+  row: number;
+  col: number;
+  color?: string;
+}
+
 export interface TableColumn {
   key: string;
   title: string;
   width?: number;
+  align?: "left" | "center" | "right";
 }
 
 export interface TableRow {
@@ -56,15 +77,23 @@ export interface TablePrimitiveProps {
   id: string;
   x: number;
   y: number;
+  variant?: TableVariant;
   tableName?: string;
   columns?: (string | TableColumn)[];
   rows?: (TableRow | (string | number)[] | Record<string, any>)[];
   highlightRowIndex?: number;
+  highlightColIndex?: number;
+  highlightCells?: TableCellHighlight[];
   highlight?: string;
+  textAlign?: "left" | "center" | "right";
   width?: number;
   height?: number;
+  rowHeight?: number;
+  headerHeight?: number;
   strokeColor?: string;
   backgroundColor?: string;
+  headerBackgroundColor?: string;
+  headerTextColor?: string;
 }
 
 export interface TablePrimitiveResult {
@@ -74,6 +103,7 @@ export interface TablePrimitiveResult {
   columnWidths: number[];
   headerHeight: number;
   rowHeight: number;
+  variant: TableVariant;
 }
 
 /**
@@ -92,6 +122,7 @@ export function normalizeColumns(
         key: col.key || `col_${idx}`,
         title: col.title || col.key || `Col ${idx + 1}`,
         width: col.width,
+        align: col.align,
       };
     });
   }
@@ -166,8 +197,8 @@ export function normalizeRows(
 export function computeTableColumnWidths(
   columns: TableColumn[],
   rows: TableRow[],
-  minColWidth = 72,
-  padding = 24,
+  minColWidth = 76,
+  padding = 28,
 ): number[] {
   const colWidths: number[] = [];
 
@@ -201,6 +232,104 @@ export function computeTableColumnWidths(
   return colWidths;
 }
 
+const VARIANT_DEFAULT_STYLES: Record<
+  TableVariant,
+  {
+    headerBg: string;
+    headerText: string;
+    strokeColor: string;
+    defaultAlign: "left" | "center" | "right";
+  }
+> = {
+  standard: {
+    headerBg: PALETTE.slate100,
+    headerText: PALETTE.slate700,
+    strokeColor: PALETTE.slate300,
+    defaultAlign: "left",
+  },
+  comparison: {
+    headerBg: PALETTE.blue50,
+    headerText: PALETTE.blue600,
+    strokeColor: PALETTE.blue400,
+    defaultAlign: "center",
+  },
+  matrix: {
+    headerBg: PALETTE.slate100,
+    headerText: PALETTE.slate800,
+    strokeColor: PALETTE.slate400,
+    defaultAlign: "center",
+  },
+  decision: {
+    headerBg: PALETTE.amber50,
+    headerText: PALETTE.slate800,
+    strokeColor: PALETTE.amber500,
+    defaultAlign: "center",
+  },
+  truth: {
+    headerBg: PALETTE.indigo50,
+    headerText: PALETTE.indigo600,
+    strokeColor: PALETTE.indigo500,
+    defaultAlign: "center",
+  },
+  frequency: {
+    headerBg: PALETTE.emerald50,
+    headerText: PALETTE.slate800,
+    strokeColor: PALETTE.emerald500,
+    defaultAlign: "center",
+  },
+  trace: {
+    headerBg: PALETTE.slate100,
+    headerText: PALETTE.slate800,
+    strokeColor: PALETTE.blue500,
+    defaultAlign: "left",
+  },
+  state_transition: {
+    headerBg: PALETTE.violet50,
+    headerText: PALETTE.violet600,
+    strokeColor: PALETTE.violet500,
+    defaultAlign: "center",
+  },
+  io: {
+    headerBg: PALETTE.cyan50,
+    headerText: PALETTE.slate800,
+    strokeColor: PALETTE.cyan500,
+    defaultAlign: "center",
+  },
+  summary: {
+    headerBg: PALETTE.slate100,
+    headerText: PALETTE.slate800,
+    strokeColor: PALETTE.slate400,
+    defaultAlign: "left",
+  },
+  ranking: {
+    headerBg: PALETTE.amber50,
+    headerText: PALETTE.slate800,
+    strokeColor: PALETTE.amber500,
+    defaultAlign: "left",
+  },
+  timeline: {
+    headerBg: PALETTE.blue50,
+    headerText: PALETTE.blue600,
+    strokeColor: PALETTE.blue500,
+    defaultAlign: "left",
+  },
+};
+
+function computeAlignedTextX(
+  cellX: number,
+  colWidth: number,
+  text: string,
+  fontSize: number,
+  align: "left" | "center" | "right",
+): number {
+  if (align === "left") return cellX + 10;
+  const textW = measureTextBounds(text, fontSize, 16).width;
+  if (align === "center") {
+    return Math.max(cellX + 6, Math.round(cellX + (colWidth - textW) / 2));
+  }
+  return Math.max(cellX + 6, Math.round(cellX + colWidth - textW - 10));
+}
+
 /**
  * Creates an authoritative, compound Table visual primitive on Excalidraw canvas.
  */
@@ -211,26 +340,53 @@ export function createTablePrimitive(
     id,
     x,
     y,
+    variant = "standard",
     tableName,
     columns: rawCols,
     rows: rawRows,
     highlightRowIndex,
+    highlightColIndex,
+    highlightCells = [],
     highlight,
-    strokeColor = PALETTE.slate300,
+    textAlign,
+    width: requestedWidth,
+    height: requestedHeight,
+    rowHeight: customRowHeight,
+    headerHeight: customHeaderHeight,
+    strokeColor,
     backgroundColor = PALETTE.white,
+    headerBackgroundColor,
+    headerTextColor,
   } = props;
+
+  const variantStyle = VARIANT_DEFAULT_STYLES[variant] || VARIANT_DEFAULT_STYLES.standard;
+  const effectiveStroke = strokeColor ?? variantStyle.strokeColor;
+  const effectiveHeaderBg = headerBackgroundColor ?? variantStyle.headerBg;
+  const effectiveHeaderText = headerTextColor ?? variantStyle.headerText;
+  const defaultAlign = textAlign ?? variantStyle.defaultAlign;
 
   const columns = normalizeColumns(rawCols, rawRows);
   const rows = normalizeRows(rawRows, columns);
-  const colWidths = computeTableColumnWidths(columns, rows);
+  const baseColWidths = computeTableColumnWidths(columns, rows);
+  const baseTotalWidth = baseColWidths.reduce((sum, w) => sum + w, 0);
+  const colWidths =
+    requestedWidth && requestedWidth > baseTotalWidth && baseColWidths.length > 0
+      ? baseColWidths.map((w) =>
+          Math.round((w / baseTotalWidth) * requestedWidth),
+        )
+      : baseColWidths;
 
   const totalTableWidth = colWidths.reduce((sum, w) => sum + w, 0);
   const hasTitle = Boolean(tableName && tableName.trim().length > 0);
   const titleHeight = hasTitle ? 30 : 0;
-  const headerHeight = 32;
-  const rowHeight = 30;
-  const totalTableHeight =
-    titleHeight + headerHeight + Math.max(1, rows.length) * rowHeight;
+  const headerHeight = customHeaderHeight ?? 32;
+  const rowCount = Math.max(1, rows.length);
+  const naturalRowHeight = customRowHeight ?? 30;
+  const rowHeight =
+    requestedHeight && requestedHeight > titleHeight + headerHeight + rowCount * naturalRowHeight
+      ? Math.round((requestedHeight - titleHeight - headerHeight) / rowCount)
+      : naturalRowHeight;
+  const totalTableHeight = titleHeight + headerHeight + rowCount * rowHeight;
 
   const groupId = `${id}-table-group`;
   const allElements: ExcalidrawElement[] = [];
@@ -242,7 +398,7 @@ export function createTablePrimitive(
     y,
     width: totalTableWidth,
     height: totalTableHeight,
-    strokeColor: highlight ? PALETTE.blue500 : strokeColor,
+    strokeColor: highlight ? PALETTE.blue500 : effectiveStroke,
     backgroundColor,
     fillStyle: "solid",
     strokeWidth: highlight ? 2 : 1.5,
@@ -254,9 +410,16 @@ export function createTablePrimitive(
       semanticId: id,
       subId: "container",
       role: "table",
+      tableVariant: variant,
       tableName,
+      columns,
+      rows,
+      highlightRowIndex,
+      highlightColIndex,
+      highlightCells,
       rowCount: rows.length,
       colCount: columns.length,
+      visualElementType: `table_${variant}`,
       isAiTeaching: true,
     },
   });
@@ -296,7 +459,7 @@ export function createTablePrimitive(
     width: totalTableWidth,
     height: headerHeight,
     strokeColor: "transparent",
-    backgroundColor: PALETTE.slate100,
+    backgroundColor: effectiveHeaderBg,
     fillStyle: "solid",
     strokeWidth: 0,
     roughness: 0,
@@ -312,21 +475,56 @@ export function createTablePrimitive(
   });
   allElements.push(headerBg);
 
+  // 3b. Column Highlight Strips (for column selection/highlighting)
+  let hlColX = x;
+  for (let c = 0; c < columns.length; c++) {
+    const w = colWidths[c];
+    const isColHighlighted = highlightColIndex === c;
+    const colBg = newElement({
+      type: "rectangle",
+      x: hlColX,
+      y: currentY,
+      width: w,
+      height: totalTableHeight - (currentY - y),
+      strokeColor: "transparent",
+      backgroundColor: PALETTE.blue50,
+      fillStyle: "solid",
+      strokeWidth: 0,
+      roughness: 0,
+      roundness: null,
+      groupIds: [groupId],
+      customData: {
+        dslId: `${id}__col_bg_${c}`,
+        semanticId: id,
+        subId: `col_bg_${c}`,
+        colIdx: c,
+        role: "col-highlight",
+        isAiTeaching: true,
+      },
+    });
+    if (!isColHighlighted) {
+      (colBg as any).isDeleted = true;
+    }
+    allElements.push(colBg);
+    hlColX += w;
+  }
+
   // 4. Header Columns
   let colX = x;
   for (let c = 0; c < columns.length; c++) {
     const col = columns[c];
     const w = colWidths[c];
+    const colAlign = col.align ?? defaultAlign;
 
     const colTitleEl = newTextElement({
       text: col.title,
-      x: colX + 10,
+      x: computeAlignedTextX(colX, w, col.title, 12, colAlign),
       y: currentY + 8,
       fontSize: 12,
       fontFamily: FONT_FAMILY.SANS,
-      textAlign: "left",
+      textAlign: colAlign,
       verticalAlign: "middle",
-      strokeColor: PALETTE.slate700,
+      strokeColor: effectiveHeaderText,
       groupIds: [groupId],
       customData: {
         dslId: `${id}__col_${c}`,
@@ -445,20 +643,50 @@ export function createTablePrimitive(
     for (let c = 0; c < columns.length; c++) {
       const cellVal = String(row.values[c] ?? "");
       const w = colWidths[c];
+      const colAlign = columns[c]?.align ?? defaultAlign;
+      const cellHl = highlightCells.find((hc) => hc.row === r && hc.col === c);
+
+      const cellBg = newElement({
+        type: "rectangle",
+        x: cellX + 1,
+        y: currentY + 1,
+        width: Math.max(4, w - 2),
+        height: Math.max(4, rowHeight - 2),
+        strokeColor: "transparent",
+        backgroundColor: cellHl?.color || PALETTE.amber100,
+        fillStyle: "solid",
+        strokeWidth: 0,
+        roughness: 0,
+        roundness: null,
+        groupIds: [groupId],
+        customData: {
+          dslId: `${id}__cell_bg_${r}_${c}`,
+          semanticId: id,
+          subId: `cell_bg_${r}_${c}`,
+          rowIdx: r,
+          colIdx: c,
+          role: "cell-highlight",
+          isAiTeaching: true,
+        },
+      });
+      if (!cellHl) {
+        (cellBg as any).isDeleted = true;
+      }
+      allElements.push(cellBg);
 
       const textColor = isRowDanger
         ? PALETTE.rose600
-        : isRowActive
+        : isRowActive || highlightColIndex === c
         ? PALETTE.blue600
         : PALETTE.slate800;
 
       const cellText = newTextElement({
         text: cellVal,
-        x: cellX + 10,
+        x: computeAlignedTextX(cellX, w, cellVal, 12, colAlign),
         y: currentY + 7,
         fontSize: 12,
         fontFamily: FONT_FAMILY.MONO,
-        textAlign: "left",
+        textAlign: colAlign,
         verticalAlign: "middle",
         strokeColor: textColor,
         groupIds: [groupId],
@@ -526,6 +754,7 @@ export function createTablePrimitive(
     columnWidths: colWidths,
     headerHeight,
     rowHeight,
+    variant,
   };
 }
 
@@ -546,6 +775,7 @@ export function updateTablePrimitive(
       id: entity.id,
       x: pos?.x ?? 0,
       y: pos?.y ?? 0,
+      variant: (entity.properties?.variant as TableVariant) || undefined,
       tableName:
         (entity.properties?.tableName as string) ||
         (entity.properties?.title as string) ||
@@ -556,6 +786,12 @@ export function updateTablePrimitive(
       rows: entity.properties?.rows as any,
       highlightRowIndex: entity.properties?.highlightRowIndex as
         | number
+        | undefined,
+      highlightColIndex: entity.properties?.highlightColIndex as
+        | number
+        | undefined,
+      highlightCells: entity.properties?.highlightCells as
+        | TableCellHighlight[]
         | undefined,
       highlight: entity.properties?.isHighlighted ? "active" : undefined,
     };
@@ -596,9 +832,12 @@ export function updateTablePrimitive(
   const rows = normalizeRows(props.rows, columns);
   const newCols = columns.length;
   const newRows = rows.length;
+  const neededColWidths = computeTableColumnWidths(columns, rows);
+  const neededTotalWidth = neededColWidths.reduce((sum, w) => sum + w, 0);
+  const widthChanged = Math.abs(neededTotalWidth - container.width) > 4;
 
-  if (prevRows !== newRows || prevCols !== newCols) {
-    // Structure changed: row inserted, row removed, or column structure updated
+  if (prevRows !== newRows || prevCols !== newCols || widthChanged) {
+    // Structure or required column width changed: rebuild geometry while safely updating existing element IDs & versions
     const fresh = createTablePrimitive(props);
     const result: ExcalidrawElement[] = [];
     const usedSubIds = new Set<string>();
@@ -608,11 +847,22 @@ export function updateTablePrimitive(
       if (subId && existingBySubId.has(subId)) {
         const existingEl = existingBySubId.get(subId)!;
         usedSubIds.add(subId);
-        const merged = newElementWith(freshEl as any, {
-          isDeleted: false,
-        });
-        (merged as any).id = existingEl.id;
-        result.push(merged);
+        const patch: Record<string, any> = {
+          x: freshEl.x,
+          y: freshEl.y,
+          width: freshEl.width,
+          height: freshEl.height,
+          strokeColor: freshEl.strokeColor,
+          backgroundColor: freshEl.backgroundColor,
+          strokeWidth: freshEl.strokeWidth,
+          isDeleted: Boolean(freshEl.isDeleted),
+          customData: freshEl.customData,
+        };
+        if ("text" in freshEl && typeof (freshEl as any).text === "string") {
+          patch.text = (freshEl as any).text;
+          patch.originalText = (freshEl as any).text;
+        }
+        result.push(newElementWith(existingEl as any, patch));
       } else {
         result.push(freshEl);
       }
@@ -644,8 +894,44 @@ export function updateTablePrimitive(
         const c = parseInt(match[2], 10);
         const cellVal = rows[r]?.values?.[c];
         if (cellVal !== undefined) {
-          updates.text = String(cellVal);
+          const txt = String(cellVal);
+          updates.text = txt;
+          updates.originalText = txt;
         }
+      }
+    }
+
+    if (subId && subId.startsWith("col_") && !subId.startsWith("col_bg_")) {
+      const match = subId.match(/^col_(\d+)$/);
+      if (match) {
+        const c = parseInt(match[1], 10);
+        if (columns[c]) {
+          updates.text = columns[c].title;
+          updates.originalText = columns[c].title;
+        }
+      }
+    }
+
+    if (subId && subId.startsWith("cell_bg_")) {
+      const match = subId.match(/^cell_bg_(\d+)_(\d+)$/);
+      if (match) {
+        const r = parseInt(match[1], 10);
+        const c = parseInt(match[2], 10);
+        const cellHl = props.highlightCells?.find(
+          (hc) => hc.row === r && hc.col === c,
+        );
+        updates.isDeleted = !cellHl;
+        if (cellHl?.color) {
+          updates.backgroundColor = cellHl.color;
+        }
+      }
+    }
+
+    if (subId && subId.startsWith("col_bg_")) {
+      const match = subId.match(/^col_bg_(\d+)$/);
+      if (match) {
+        const c = parseInt(match[1], 10);
+        updates.isDeleted = props.highlightColIndex !== c;
       }
     }
 
@@ -660,5 +946,277 @@ export function updateTablePrimitive(
     }
 
     return newElementWith(el as any, updates);
+  });
+}
+
+// ============================================================================
+// STRUCTURED TABLE EDITING & 12 TABLE VARIANT PRESETS
+// ============================================================================
+
+export function addTableRow(
+  props: TablePrimitiveProps,
+  row?: TableRow | (string | number)[],
+  index?: number,
+): TablePrimitiveProps {
+  const columns = normalizeColumns(props.columns, props.rows);
+  const rows = normalizeRows(props.rows, columns);
+  const newRow: TableRow = row
+    ? Array.isArray(row)
+      ? { key: `row_${rows.length}`, values: row }
+      : row
+    : {
+        key: `row_${rows.length}`,
+        values: columns.map((_, idx) => (idx === 0 ? `Row ${rows.length + 1}` : "—")),
+      };
+
+  const nextRows = [...rows];
+  if (typeof index === "number" && index >= 0 && index <= nextRows.length) {
+    nextRows.splice(index, 0, newRow);
+  } else {
+    nextRows.push(newRow);
+  }
+
+  return { ...props, columns, rows: nextRows };
+}
+
+export function removeTableRow(
+  props: TablePrimitiveProps,
+  rowIndex: number,
+): TablePrimitiveProps {
+  const columns = normalizeColumns(props.columns, props.rows);
+  const rows = normalizeRows(props.rows, columns);
+  if (rowIndex < 0 || rowIndex >= rows.length) return props;
+  const nextRows = rows.filter((_, idx) => idx !== rowIndex);
+  return { ...props, columns, rows: nextRows };
+}
+
+export function addTableColumn(
+  props: TablePrimitiveProps,
+  column: string | TableColumn,
+  defaultValue: string | number = "—",
+  index?: number,
+): TablePrimitiveProps {
+  const columns = normalizeColumns(props.columns, props.rows);
+  const rows = normalizeRows(props.rows, columns);
+  const nextCol: TableColumn =
+    typeof column === "string"
+      ? { key: `col_${columns.length}`, title: column }
+      : { ...column, key: column.key || `col_${columns.length}` };
+
+  const insertAt =
+    typeof index === "number" && index >= 0 && index <= columns.length
+      ? index
+      : columns.length;
+
+  const nextColumns = [...columns];
+  nextColumns.splice(insertAt, 0, nextCol);
+
+  const nextRows = rows.map((r) => {
+    const vals = [...r.values];
+    vals.splice(insertAt, 0, defaultValue);
+    return { ...r, values: vals };
+  });
+
+  return { ...props, columns: nextColumns, rows: nextRows };
+}
+
+export function removeTableColumn(
+  props: TablePrimitiveProps,
+  colIndex: number,
+): TablePrimitiveProps {
+  const columns = normalizeColumns(props.columns, props.rows);
+  const rows = normalizeRows(props.rows, columns);
+  if (columns.length <= 1 || colIndex < 0 || colIndex >= columns.length) {
+    return props;
+  }
+  const nextColumns = columns.filter((_, idx) => idx !== colIndex);
+  const nextRows = rows.map((r) => ({
+    ...r,
+    values: r.values.filter((_, idx) => idx !== colIndex),
+  }));
+  return { ...props, columns: nextColumns, rows: nextRows };
+}
+
+export function updateTableCell(
+  props: TablePrimitiveProps,
+  rowIndex: number,
+  colIndex: number,
+  value: string | number,
+): TablePrimitiveProps {
+  const columns = normalizeColumns(props.columns, props.rows);
+  const rows = normalizeRows(props.rows, columns);
+  if (
+    rowIndex < 0 ||
+    rowIndex >= rows.length ||
+    colIndex < 0 ||
+    colIndex >= columns.length
+  ) {
+    return props;
+  }
+  const nextRows = rows.map((r, rIdx) => {
+    if (rIdx !== rowIndex) return r;
+    const vals = [...r.values];
+    vals[colIndex] = value;
+    return { ...r, values: vals };
+  });
+  return { ...props, columns, rows: nextRows };
+}
+
+export function updateTableHeader(
+  props: TablePrimitiveProps,
+  colIndex: number,
+  title: string,
+): TablePrimitiveProps {
+  const columns = normalizeColumns(props.columns, props.rows);
+  if (colIndex < 0 || colIndex >= columns.length) return props;
+  const nextColumns = columns.map((c, idx) =>
+    idx === colIndex ? { ...c, title } : c,
+  );
+  return { ...props, columns: nextColumns };
+}
+
+export const TABLE_VARIANT_PRESETS: Record<
+  TableVariant,
+  Pick<TablePrimitiveProps, "tableName" | "columns" | "rows" | "textAlign">
+> = {
+  standard: {
+    tableName: "Data Table",
+    columns: ["ID", "Name", "Value"],
+    rows: [
+      ["1", "Item A", "100"],
+      ["2", "Item B", "200"],
+    ],
+    textAlign: "left",
+  },
+  comparison: {
+    tableName: "Comparison Table",
+    columns: ["Feature", "Option A", "Option B"],
+    rows: [
+      ["Speed", "Fast", "Moderate"],
+      ["Memory", "O(n)", "O(1)"],
+    ],
+    textAlign: "center",
+  },
+  matrix: {
+    tableName: "Matrix Table",
+    columns: ["", "Col 1", "Col 2", "Col 3"],
+    rows: [
+      ["Row 1", "1", "0", "0"],
+      ["Row 2", "0", "1", "0"],
+      ["Row 3", "0", "0", "1"],
+    ],
+    textAlign: "center",
+  },
+  decision: {
+    tableName: "Decision Table",
+    columns: ["Condition A", "Condition B", "Action"],
+    rows: [
+      ["True", "True", "Execute X"],
+      ["True", "False", "Execute Y"],
+      ["False", "—", "Skip"],
+    ],
+    textAlign: "center",
+  },
+  truth: {
+    tableName: "Truth Table",
+    columns: ["A", "B", "A AND B", "A OR B"],
+    rows: [
+      ["0", "0", "0", "0"],
+      ["0", "1", "0", "1"],
+      ["1", "0", "0", "1"],
+      ["1", "1", "1", "1"],
+    ],
+    textAlign: "center",
+  },
+  frequency: {
+    tableName: "Frequency Table",
+    columns: ["Category", "Count", "Relative %"],
+    rows: [
+      ["Group A", "12", "40%"],
+      ["Group B", "18", "60%"],
+    ],
+    textAlign: "center",
+  },
+  trace: {
+    tableName: "Trace Table",
+    columns: ["Step", "i", "sum", "Output"],
+    rows: [
+      ["1", "0", "0", "—"],
+      ["2", "1", "1", "1"],
+      ["3", "2", "3", "3"],
+    ],
+    textAlign: "left",
+  },
+  state_transition: {
+    tableName: "State Transition Table",
+    columns: ["Current State", "Input", "Next State", "Output"],
+    rows: [
+      ["IDLE", "start", "RUNNING", "ack"],
+      ["RUNNING", "stop", "IDLE", "done"],
+    ],
+    textAlign: "center",
+  },
+  io: {
+    tableName: "Input / Output Table",
+    columns: ["Input (x)", "Process", "Output (y)"],
+    rows: [
+      ["2", "f(x) = x²", "4"],
+      ["3", "f(x) = x²", "9"],
+    ],
+    textAlign: "center",
+  },
+  summary: {
+    tableName: "Summary Table",
+    columns: ["Metric", "Value", "Notes"],
+    rows: [
+      ["Total", "42", "Verified"],
+      ["Average", "14.0", "Normal"],
+    ],
+    textAlign: "left",
+  },
+  ranking: {
+    tableName: "Ranking Table",
+    columns: ["Rank", "Candidate", "Score"],
+    rows: [
+      ["#1", "Alpha", "98.5"],
+      ["#2", "Beta", "91.0"],
+    ],
+    textAlign: "left",
+  },
+  timeline: {
+    tableName: "Timeline Table",
+    columns: ["Phase", "Start", "End", "Milestone"],
+    rows: [
+      ["Phase 1", "T0", "T1", "Design"],
+      ["Phase 2", "T1", "T2", "Build"],
+    ],
+    textAlign: "left",
+  },
+};
+
+export function createPresetTable(
+  variant: TableVariant,
+  id: string,
+  x: number,
+  y: number,
+  overrides: Partial<TablePrimitiveProps> = {},
+): TablePrimitiveResult {
+  const preset = TABLE_VARIANT_PRESETS[variant] || TABLE_VARIANT_PRESETS.standard;
+  const definedOverrides: Partial<TablePrimitiveProps> = {};
+  for (const [k, v] of Object.entries(overrides)) {
+    if (v !== undefined) {
+      (definedOverrides as any)[k] = v;
+    }
+  }
+  return createTablePrimitive({
+    id,
+    x,
+    y,
+    variant,
+    tableName: preset.tableName,
+    columns: preset.columns,
+    rows: preset.rows,
+    textAlign: preset.textAlign,
+    ...definedOverrides,
   });
 }

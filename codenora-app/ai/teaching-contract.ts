@@ -54,6 +54,9 @@ export interface TeachingRequest {
   requestId?: string;
   generationId?: string;
   userAction?: string;
+  requestType?: "full" | "blueprint" | "unit" | "correction" | "replan";
+  unitId?: string;
+  timeoutMs?: number;
 }
 
 export interface TeachingErrorResponse {

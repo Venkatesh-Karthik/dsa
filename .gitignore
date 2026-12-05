@@ -36,3 +36,6 @@ __pycache__/
 venv/
 cognora-voice/smoke_test_output.wav
 smart-zero-voice/
+*.db
+*.db-shm
+*.db-wal

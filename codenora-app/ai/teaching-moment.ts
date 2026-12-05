@@ -161,20 +161,11 @@ export class TeachingMomentCompiler {
         const aEnt = afterState.graph.entities.get(id);
         return (
           bEnt?.state !== aEnt?.state ||
-          bEnt?.properties?.highlight !== aEnt?.properties?.highlight ||
           bEnt?.value !== aEnt?.value ||
           bEnt?.label !== aEnt?.label ||
           bEnt?.semanticRole !== aEnt?.semanticRole ||
-          bEnt?.properties?.color !== aEnt?.properties?.color ||
-          bEnt?.properties?.balanceFactor !== aEnt?.properties?.balanceFactor ||
-          bEnt?.properties?.highlightRowIndex !==
-            aEnt?.properties?.highlightRowIndex ||
-          bEnt?.properties?.left !== aEnt?.properties?.left ||
-          bEnt?.properties?.right !== aEnt?.properties?.right ||
-          JSON.stringify(bEnt?.properties?.rows) !==
-            JSON.stringify(aEnt?.properties?.rows) ||
-          JSON.stringify(bEnt?.properties?.columns) !==
-            JSON.stringify(aEnt?.properties?.columns)
+          JSON.stringify(bEnt?.properties ?? {}) !==
+            JSON.stringify(aEnt?.properties ?? {})
         );
       });
 
@@ -247,23 +238,13 @@ export class TeachingMomentCompiler {
       );
       const isPedagogicalPause = isPredictionPause || isExplanationPause;
 
-      // ELIMINATE IDENTICAL CONSECUTIVE STATES (Cognora Part 3 requirement)
-      if (sIdx > 0 && !isStateChange && !isPedagogicalPause) {
-        console.info(
-          `[COGNORA][TEACH][PRUNE] Pruning identical consecutive state at step ${sIdx + 1} (${stepTitle}) with zero semantic difference. Merging insights into previous moment.`,
+      // Preserve strict 1:1 index alignment between timeline.states and timeline.moments.
+      // Only collapse truly empty trailing states when no explicit transformation metadata exists;
+      // otherwise classify unchanged states as EXPLANATION-ONLY so moments[idx] always matches states[idx].
+      if (sIdx > 0 && !isStateChange && !isPedagogicalPause && !trans) {
+        console.warn(
+          `[COGNORA][TEACH] Step ${sIdx + 1} (${stepTitle}) has no detected scene diff and no transformation metadata; retaining as EXPLANATION-ONLY for 1:1 timeline index parity.`,
         );
-        const prevMoment = moments[moments.length - 1];
-        if (prevMoment) {
-          if (stepExplanation && !prevMoment.explanation.includes(stepExplanation)) {
-            prevMoment.explanation = `${prevMoment.explanation} ${stepExplanation}`;
-            prevMoment.whatChanged = prevMoment.explanation;
-          }
-          if (why && !prevMoment.why?.includes(why)) {
-            prevMoment.why = `${prevMoment.why || ""} ${why}`.trim();
-            prevMoment.whyItChanged = prevMoment.why;
-          }
-        }
-        continue;
       }
 
       const teachingRole: "TRANSFORMATION" | "EXPLANATION-ONLY" | "PREDICTION-PAUSE" =

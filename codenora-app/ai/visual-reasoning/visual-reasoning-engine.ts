@@ -28,6 +28,7 @@
 import { type SceneGraph, createEmptySceneGraph } from "../scene-graph";
 
 import { VisualCapabilityRegistry } from "./visual-capability-registry";
+import { VisualElementRegistry } from "../visual-elements/element-registry";
 import { VisualEvidencePlanner } from "./visual-evidence-planner";
 import { VisualCompositionPlanner } from "./visual-composition-planner";
 import { VisualElementPlanner } from "./visual-element-planner";
@@ -256,9 +257,37 @@ export class VisualReasoningEngine {
           ? "ellipse"
           : "rectangle";
 
+      const registeredElementType =
+        typeof semEnt.type === "string" && VisualElementRegistry.has(semEnt.type)
+          ? semEnt.type
+          : typeof semEnt.properties?.elementType === "string" &&
+            VisualElementRegistry.has(semEnt.properties.elementType)
+          ? semEnt.properties.elementType
+          : undefined;
+
+      const canonicalPrimitive =
+        registeredElementType
+          ? registeredElementType
+          : semEnt.type &&
+            [
+              "QueueItem",
+              "QueueElement",
+              "StackFrame",
+              "CallFrame",
+              "Table",
+              "GraphNode",
+              "TreeNode",
+              "ArrayCell",
+              "LinkedListNode",
+              "Annotation",
+              "Callout",
+            ].includes(semEnt.type)
+          ? semEnt.type
+          : plannedEl.capabilityId;
+
       graph.entities.set(id, {
         id,
-        primitiveType: plannedEl.capabilityId,
+        primitiveType: canonicalPrimitive,
         semanticRole: plannedEl.visualRole,
         label: semEnt.label || plannedEl.label,
         value: semEnt.value ?? semEnt.label ?? plannedEl.displayValue,

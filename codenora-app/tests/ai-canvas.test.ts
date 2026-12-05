@@ -233,11 +233,19 @@ describe("AI Canvas Integration Layer", () => {
     expect(result.success).toBe(true);
 
     expect(mockAPI.setViewport).toHaveBeenCalledTimes(1);
-    expect(mockAPI.setViewport).toHaveBeenCalledWith({
-      target: result.insertedElements,
-      fit: "scale-down",
-      animation: true,
-    });
+    expect(mockAPI.setViewport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: result.insertedElements,
+        fit: "scale-down",
+        animation: true,
+        offsets: {
+          top: 156,
+          right: 28,
+          bottom: 232,
+          left: 100,
+        },
+      }),
+    );
   });
 
   it("handles destroyed or unavailable Excalidraw API gracefully", () => {

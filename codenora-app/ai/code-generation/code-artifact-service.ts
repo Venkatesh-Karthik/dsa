@@ -143,16 +143,23 @@ export class CodeArtifactService {
       normConcept.includes("linked_list") ||
       normConcept.includes("linked list")
     ) {
-      const listVals = values || [10, 40, 60];
-      const insertVal =
+      const isDeletion =
+        normConcept.includes("delete") ||
+        normConcept.includes("deletion") ||
+        Boolean(input.operation && input.operation.toLowerCase().includes("delete"));
+      const listVals = values || [10, 15, 30];
+      const targetVal =
         target !== undefined
           ? target
+          : isDeletion
+          ? (listVals[1] ?? 15)
           : input.inputValues?.[input.inputValues.length - 1] ?? 25;
       const res = this.buildLinkedListArtifact(
         listVals,
-        insertVal,
+        targetVal,
         language,
         input.stepTitles,
+        isDeletion,
       );
       fullSource = res.fullSource;
       stepContexts = res.stepContexts;
@@ -412,15 +419,64 @@ int main() {
   // =========================================================================
   private static buildLinkedListArtifact(
     listVals: any[],
-    insertVal: any,
+    targetVal: any,
     lang: SupportedLanguage,
     stepTitles?: string[],
+    isDeletion: boolean = false,
   ): { fullSource: string; stepContexts: StepCodeContext[] } {
     let fullSource = "";
     let lineMap: Record<number, number[]> = {};
 
     if (lang === "python") {
-      fullSource = `class ListNode:
+      if (isDeletion) {
+        fullSource = `class ListNode:
+    def __init__(self, val=0, next=None):
+        self.val = val
+        self.next = next
+
+def delete_node(head, val):
+    # Step 1: Base check - empty list
+    if not head:
+        return None
+
+    # Step 2: Value at head
+    if head.val == val:
+        return head.next
+
+    # Step 3: Traversal to find target node
+    curr = head
+    while curr.next and curr.next.val != val:
+        curr = curr.next
+
+    # Step 4: Rewire next pointer around target
+    if curr.next:
+        curr.next = curr.next.next
+
+    return head
+
+# Baseline linked list: ${listVals.join(" -> ")}
+head = ListNode(${listVals[0] || 10})
+${listVals
+  .slice(1)
+  .map((v, idx) => {
+    let chain = "head";
+    for (let j = 0; j <= idx; j++) chain += ".next";
+    return `${chain} = ListNode(${v})`;
+  })
+  .join("\n")}
+
+# Delete target: ${targetVal}
+head = delete_node(head, ${targetVal})`;
+        lineMap = {
+          0: [27, 28, 29],
+          1: [7, 8, 9],
+          2: [11, 12, 13],
+          3: [15, 16, 17, 18],
+          4: [20, 21, 22],
+          5: [24, 30],
+        };
+      } else {
+        fullSource = `class ListNode:
     def __init__(self, val=0, next=None):
         self.val = val
         self.next = next
@@ -457,18 +513,63 @@ ${listVals
   })
   .join("\n")}
 
-# Insert target: ${insertVal}
-head = insert_sorted(head, ${insertVal})`;
-      lineMap = {
-        0: [26, 27, 28], // Baseline setup
-        1: [14, 15, 16], // Locate insertion point (predecessor/successor)
-        2: [7, 8], // Allocate node 25
-        3: [19], // Link 25 -> successor
-        4: [22], // Rewire predecessor: curr.next = new_node
-        5: [24, 30], // Verify final list
-      };
+# Insert target: ${targetVal}
+head = insert_sorted(head, ${targetVal})`;
+        lineMap = {
+          0: [26, 27, 28], // Baseline setup
+          1: [14, 15, 16], // Locate insertion point (predecessor/successor)
+          2: [7, 8], // Allocate node 25
+          3: [19], // Link 25 -> successor
+          4: [22], // Rewire predecessor: curr.next = new_node
+          5: [24, 30], // Verify final list
+        };
+      }
     } else if (lang === "javascript") {
-      fullSource = `class ListNode {
+      if (isDeletion) {
+        fullSource = `class ListNode {
+  constructor(val = 0, next = null) {
+    this.val = val;
+    this.next = next;
+  }
+}
+
+function deleteNode(head, val) {
+  if (!head) return null;
+  if (head.val === val) return head.next;
+
+  let curr = head;
+  while (curr.next && curr.next.val !== val) {
+    curr = curr.next;
+  }
+
+  if (curr.next) {
+    curr.next = curr.next.next;
+  }
+  return head;
+}
+
+// Baseline list: ${listVals.join(" -> ")}
+const head = new ListNode(${listVals[0] || 10});
+${listVals
+  .slice(1)
+  .map((v, idx) => {
+    let chain = "head";
+    for (let j = 0; j <= idx; j++) chain += ".next";
+    return `${chain} = new ListNode(${v});`;
+  })
+  .join("\n")}
+
+// Delete node ${targetVal}
+deleteNode(head, ${targetVal});`;
+        lineMap = {
+          0: [21, 22, 23],
+          1: [8, 9],
+          2: [11, 12, 13, 14],
+          3: [16, 17, 18],
+          4: [19, 25],
+        };
+      } else {
+        fullSource = `class ListNode {
   constructor(val = 0, next = null) {
     this.val = val;
     this.next = next;
@@ -510,16 +611,17 @@ ${listVals
   })
   .join("\n")}
 
-// Insert node ${insertVal}
-insertSorted(head, ${insertVal});`;
-      lineMap = {
-        0: [27, 28, 29],
-        1: [15, 16, 17],
-        2: [8, 9],
-        3: [20],
-        4: [23],
-        5: [25, 31],
-      };
+// Insert node ${targetVal}
+insertSorted(head, ${targetVal});`;
+        lineMap = {
+          0: [27, 28, 29],
+          1: [15, 16, 17],
+          2: [8, 9],
+          3: [20],
+          4: [23],
+          5: [25, 31],
+        };
+      }
     } else if (lang === "java") {
       fullSource = `class ListNode {
     int val;
@@ -562,7 +664,7 @@ public class LinkedListInsertion {
             return `${chain} = new ListNode(${v});`;
           })
           .join("\n        ")}
-        head = insertSorted(head, ${insertVal});
+        head = insertSorted(head, ${targetVal});
     }
 }`;
       lineMap = {
@@ -617,7 +719,7 @@ int main() {
         return `${chain} = new ListNode(${v});`;
       })
       .join("\n    ")}
-    head = insertSorted(head, ${insertVal});
+    head = insertSorted(head, ${targetVal});
     return 0;
 }`;
       lineMap = {
