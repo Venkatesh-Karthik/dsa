@@ -1,0 +1,85 @@
+/* ============================================================================
+ * SMART ZERO — Global Site-Wide Heading Arrival & Departure Choreography
+ * Applies unified, directional, reversible motion to every h1-h6 and
+ * [data-sz-heading] element across the entire application.
+ * ============================================================================ */
+
+h1[data-heading-choreo="true"],
+h2[data-heading-choreo="true"],
+h3[data-heading-choreo="true"],
+h4[data-heading-choreo="true"],
+h5[data-heading-choreo="true"],
+h6[data-heading-choreo="true"],
+[data-sz-heading][data-heading-choreo="true"] {
+  user-select: text;
+  transition:
+    opacity 580ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 620ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 540ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  &[data-heading-state="outside"] {
+    opacity: 0;
+    filter: blur(4px);
+    will-change: opacity, transform, filter;
+    transition:
+      opacity 360ms cubic-bezier(0.4, 0, 0.2, 1),
+      transform 380ms cubic-bezier(0.4, 0, 0.2, 1),
+      filter 340ms cubic-bezier(0.4, 0, 0.2, 1);
+
+    &[data-heading-dir="down"] {
+      transform: translate3d(0, 18px, 0);
+    }
+
+    &[data-heading-dir="up"] {
+      transform: translate3d(0, -18px, 0);
+    }
+  }
+
+  &[data-heading-state="arriving"] {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0);
+    will-change: opacity, transform, filter;
+  }
+
+  &[data-heading-state="visible"] {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0);
+    will-change: auto;
+  }
+
+  &[data-heading-state="departing"] {
+    opacity: 0.06;
+    filter: blur(4px);
+    will-change: opacity, transform, filter;
+    transition:
+      opacity 380ms cubic-bezier(0.4, 0, 0.2, 1),
+      transform 400ms cubic-bezier(0.4, 0, 0.2, 1),
+      filter 360ms cubic-bezier(0.4, 0, 0.2, 1);
+
+    &[data-heading-dir="down"] {
+      transform: translate3d(0, -16px, 0);
+    }
+
+    &[data-heading-dir="up"] {
+      transform: translate3d(0, 16px, 0);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  h1[data-heading-choreo="true"],
+  h2[data-heading-choreo="true"],
+  h3[data-heading-choreo="true"],
+  h4[data-heading-choreo="true"],
+  h5[data-heading-choreo="true"],
+  h6[data-heading-choreo="true"],
+  [data-sz-heading][data-heading-choreo="true"] {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+    will-change: auto !important;
+  }
+}

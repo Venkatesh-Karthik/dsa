@@ -27,6 +27,9 @@ import {
   IconLaser,
 } from "./SmartZeroIcons";
 import type { DrawingToolType } from "./SmartZeroDrawingToolbar";
+import { SmartZeroPortal } from "../src/platform/ui/SmartZeroPortal";
+import { SZ_LAYERS } from "../src/platform/constants/layers";
+import { resolveDomOwnership } from "../src/platform/utils/domOwnership";
 
 import "./SmartZeroCustomizerPanel.scss";
 
@@ -78,6 +81,17 @@ export const SmartZeroCustomizerPanel: React.FC<SmartZeroCustomizerPanelProps> =
 }) => {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<CustomizerTab>("style");
+  const [panelBounds, setPanelBounds] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  }>({
+    top: 76,
+    left: 78,
+    width: 320,
+    maxHeight: 520,
+  });
 
   // Canvas / Element synced state
   const [strokeColor, setStrokeColor] = useState("#1e1e1e");
@@ -151,10 +165,64 @@ export const SmartZeroCustomizerPanel: React.FC<SmartZeroCustomizerPanelProps> =
     };
   }, [excalidrawAPI, syncState]);
 
+  // Dynamic viewport and bottom-control boundary positioning
+  useEffect(() => {
+    const { doc, win } = resolveDomOwnership(panelRef.current);
+    if (!doc || !win) return;
+
+    const updateLayoutBounds = () => {
+      const vw = win.innerWidth || 1280;
+      const vh = win.innerHeight || 800;
+
+      const toolbarEl = doc.querySelector(".cognora-drawing-toolbar") as HTMLElement | null;
+      const headerEl = doc.querySelector(
+        '[data-testid="app-shell-navbar"], .cognora-header',
+      ) as HTMLElement | null;
+      const pagesEl = doc.querySelector(".whiteboard-pages-bar-container") as HTMLElement | null;
+      const zoomEl = doc.querySelector(".cognora-zoom-controls") as HTMLElement | null;
+
+      const toolbarRect = toolbarEl?.getBoundingClientRect();
+      const headerRect = headerEl?.getBoundingClientRect();
+      const pagesRect = pagesEl?.getBoundingClientRect();
+      const zoomRect = zoomEl?.getBoundingClientRect();
+
+      const width = Math.min(320, Math.max(240, vw - 24));
+      const minTop =
+        headerRect && headerRect.height > 0 ? Math.round(headerRect.bottom + 10) : 16;
+      const top = Math.max(
+        minTop,
+        toolbarRect && toolbarRect.height > 0 ? Math.round(toolbarRect.top) : 76,
+      );
+
+      const rawLeft =
+        toolbarRect && toolbarRect.width > 0 ? Math.round(toolbarRect.right + 12) : 78;
+      const left = Math.max(12, Math.min(rawLeft, vw - width - 12));
+
+      let bottomLimit = vh - 16;
+      if (pagesRect && pagesRect.height > 0 && pagesRect.left < left + width) {
+        bottomLimit = Math.min(bottomLimit, Math.round(pagesRect.top - 12));
+      }
+      if (zoomRect && zoomRect.height > 0 && zoomRect.left < left + width) {
+        bottomLimit = Math.min(bottomLimit, Math.round(zoomRect.top - 12));
+      }
+
+      const maxHeight = Math.max(220, bottomLimit - top);
+      setPanelBounds({ top, left, width, maxHeight });
+    };
+
+    updateLayoutBounds();
+    win.addEventListener("resize", updateLayoutBounds);
+    win.addEventListener("scroll", updateLayoutBounds, true);
+    return () => {
+      win.removeEventListener("resize", updateLayoutBounds);
+      win.removeEventListener("scroll", updateLayoutBounds, true);
+    };
+  }, [selectedCount, activeTab]);
+
   // Click outside and Escape handling using app.ownerDocument / ownerWindow per user rules
   useEffect(() => {
-    const doc = panelRef.current?.ownerDocument || document;
-    const win = doc.defaultView || window;
+    const { doc, win } = resolveDomOwnership(panelRef.current);
+    if (!doc || !win) return;
 
     const handlePointerDown = (e: PointerEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
@@ -331,13 +399,27 @@ export const SmartZeroCustomizerPanel: React.FC<SmartZeroCustomizerPanelProps> =
     }
   };
 
-  return (
+  const { doc, win } = resolveDomOwnership(panelRef.current);
+
+  const panelNode = (
     <div
       ref={panelRef}
-      className="cognora-customizer-panel"
+      className="cognora-customizer-panel sz-glass-elevated"
       data-purpose="canvas-customizer-studio"
       role="dialog"
       aria-label="Canvas and Tool Customization Studio"
+      style={{
+        position: "fixed",
+        top: `${panelBounds.top}px`,
+        left: `${panelBounds.left}px`,
+        width: `${panelBounds.width}px`,
+        maxHeight: `${panelBounds.maxHeight}px`,
+        zIndex: SZ_LAYERS.PANELS,
+        pointerEvents: "auto",
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
     >
       {/* Header */}
       <div className="cognora-customizer-panel__header">
@@ -1078,6 +1160,12 @@ export const SmartZeroCustomizerPanel: React.FC<SmartZeroCustomizerPanelProps> =
         )}
       </div>
     </div>
+  );
+
+  return (
+    <SmartZeroPortal ownerDocument={doc} ownerWindow={win}>
+      {panelNode}
+    </SmartZeroPortal>
   );
 };
 

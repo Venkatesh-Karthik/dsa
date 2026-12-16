@@ -1,6 +1,8 @@
 @import "./styles/liquid-glass.scss";
 @import "../packages/excalidraw/css/variables.module.scss";
 @import "./components/SmartZeroStageLayout.scss";
+@import "./src/platform/motion/headingChoreography.scss";
+@import "./src/shell/homepage/homepage.scss";
 
 /* Authoritative UI Layer Hierarchy — synchronized in codenora-app/styles/liquid-glass.scss & layers.ts */
 

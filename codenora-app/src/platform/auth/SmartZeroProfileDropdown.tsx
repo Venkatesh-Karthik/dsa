@@ -14,10 +14,12 @@ import {
 } from "../ui/SmartZeroPortal";
 
 export interface SmartZeroProfileDropdownProps {
-  user: AppUserProfile;
+  user?: AppUserProfile | null;
   isOpen: boolean;
   onClose: () => void;
   onLogout: () => void;
+  onSignIn?: () => void;
+  onAbout?: () => void;
   onSwitchRole?: (targetRole: "teacher" | "student") => void;
   onOpenSettings?: () => void;
   onSwitchAccount?: () => void;
@@ -31,6 +33,8 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
   isOpen,
   onClose,
   onLogout,
+  onSignIn,
+  onAbout,
   onSwitchRole,
   onOpenSettings,
   onSwitchAccount,
@@ -77,7 +81,7 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
   useEffect(() => {
     if (!isOpen) return;
 
-    const handleClickOutside = (e: MouseEvent) => {
+    const handleClickOutside = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         containerRef.current &&
@@ -91,32 +95,36 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
+        anchorEl?.focus?.();
       }
     };
 
-    doc.addEventListener("mousedown", handleClickOutside);
+    doc.addEventListener("pointerdown", handleClickOutside);
     doc.addEventListener("keydown", handleKeyDown);
     return () => {
-      doc.removeEventListener("mousedown", handleClickOutside);
+      doc.removeEventListener("pointerdown", handleClickOutside);
       doc.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen, onClose, doc, anchorEl]);
 
   if (!isOpen) return null;
 
-  const initials = (user.name || "User")
+  const isAuthenticated = Boolean(user);
+  const displayName = user?.name || "Guest User";
+  const initials = displayName
     .split(" ")
     .map((w) => w[0])
     .slice(0, 2)
     .join("")
     .toUpperCase();
 
-  const isTeacher = user.role === "teacher" || user.role === "admin";
-  const isStudent = user.role === "student" || user.isGuest;
+  const isTeacher = user?.role === "teacher" || user?.role === "admin";
 
   const dropdownNode = (
     <div
       ref={containerRef}
+      role="menu"
+      aria-label="Account menu"
       data-testid="app-shell-profile-dropdown"
       className="sz-glass-overlay sz-glass-scrollbar"
       style={{
@@ -176,7 +184,7 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
               textOverflow: "ellipsis",
             }}
           >
-            {user.name}
+            {displayName}
           </div>
           <div
             style={{
@@ -187,7 +195,7 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
               textOverflow: "ellipsis",
             }}
           >
-            {user.email || "Authenticated Session"}
+            {isAuthenticated ? user?.email || "Authenticated Session" : "Not signed in"}
           </div>
           <div style={{ marginTop: "4px", display: "flex", gap: "6px" }}>
             <span
@@ -197,13 +205,13 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
                 textTransform: "uppercase",
                 padding: "2px 6px",
                 borderRadius: "4px",
-                backgroundColor: isTeacher ? "#dbeafe" : "#e0e7ff",
-                color: isTeacher ? "#1d4ed8" : "#4338ca",
+                backgroundColor: isTeacher ? "#dbeafe" : isAuthenticated ? "#e0e7ff" : "#f1f5f9",
+                color: isTeacher ? "#1d4ed8" : isAuthenticated ? "#4338ca" : "#475569",
               }}
             >
-              {user.role}
+              {user?.role || "guest"}
             </span>
-            {user.isGuest && (
+            {isAuthenticated && user?.isGuest && (
               <span
                 style={{
                   fontSize: "10px",
@@ -222,32 +230,72 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
       </div>
 
       {/* Workspace Indicator */}
-      <div
-        style={{
-          padding: "10px 18px",
-          borderBottom: "1px solid rgba(226, 232, 240, 0.7)",
-          fontSize: "11px",
-          color: "#64748b",
-          display: "flex",
-          alignItems: "center",
-          gap: "6px",
-        }}
-      >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          <polyline points="9 22 9 12 15 12 15 22" />
-        </svg>
-        <span>Workspace: <strong>Smart Zero Academic</strong></span>
-      </div>
+      {isAuthenticated && (
+        <div
+          style={{
+            padding: "10px 18px",
+            borderBottom: "1px solid rgba(226, 232, 240, 0.7)",
+            fontSize: "11px",
+            color: "#64748b",
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+          }}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <polyline points="9 22 9 12 15 12 15 22" />
+          </svg>
+          <span>Workspace: <strong>Smart Zero Academic</strong></span>
+        </div>
+      )}
 
-      {/* Role Switcher & Navigation Actions */}
+      {/* Role Switcher & Account Actions */}
       <div style={{ padding: "8px" }}>
-        {onSwitchRole && isTeacher && (
+        {!isAuthenticated && onSignIn && (
           <button
             type="button"
+            role="menuitem"
+            data-testid="profile-signin-btn"
+            onClick={() => {
+              onSignIn();
+              onClose();
+            }}
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              padding: "8px 12px",
+              borderRadius: "8px",
+              border: "none",
+              backgroundColor: "transparent",
+              color: "#2563eb",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: "pointer",
+              textAlign: "left",
+              transition: "background 0.15s ease",
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "rgba(37, 99, 235, 0.08)")}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <polyline points="10 17 15 12 10 7" />
+              <line x1="15" y1="12" x2="3" y2="12" />
+            </svg>
+            <span>Sign In</span>
+          </button>
+        )}
+
+        {isAuthenticated && onSwitchRole && (
+          <button
+            type="button"
+            role="menuitem"
             data-testid="profile-switch-role-btn"
             onClick={() => {
-              onSwitchRole("student");
+              onSwitchRole(isTeacher ? "student" : "teacher");
               onClose();
             }}
             style={{
@@ -274,13 +322,16 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
               <circle cx="8.5" cy="7" r="4" />
               <polyline points="17 11 19 13 23 9" />
             </svg>
-            <span>Switch to Student Space</span>
+            <span>
+              {isTeacher ? "Switch to Student Space" : "Switch to Teacher Studio"}
+            </span>
           </button>
         )}
 
-        {onSwitchAccount && (
+        {isAuthenticated && onSwitchAccount && (
           <button
             type="button"
+            role="menuitem"
             data-testid="profile-switch-account-btn"
             onClick={() => {
               onSwitchAccount();
@@ -313,7 +364,44 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
           </button>
         )}
 
-        {onOpenSettings && (
+        {onAbout && (
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="profile-about-btn"
+            onClick={() => {
+              onAbout();
+              onClose();
+            }}
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              padding: "8px 12px",
+              borderRadius: "8px",
+              border: "none",
+              backgroundColor: "transparent",
+              color: "#334155",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: "pointer",
+              textAlign: "left",
+              transition: "background 0.15s ease",
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "rgba(15, 23, 42, 0.04)")}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+            <span>About SMART ZERO</span>
+          </button>
+        )}
+
+        {isAuthenticated && onOpenSettings && (
           <button
             type="button"
             data-testid="profile-settings-btn"
@@ -349,46 +437,49 @@ export const SmartZeroProfileDropdown: React.FC<SmartZeroProfileDropdownProps> =
         )}
       </div>
 
-      {/* Logout Footer */}
-      <div
-        style={{
-          padding: "8px",
-          borderTop: "1px solid var(--sz-glass-border-ambient)",
-          background: "var(--sz-glass-bg-control)",
-        }}
-      >
-        <button
-          type="button"
-          data-testid="profile-logout-btn"
-          className="sz-glass-control"
-          onClick={() => {
-            onLogout();
-            onClose();
-          }}
+      {/* Logout Footer (Authenticated Only) */}
+      {isAuthenticated && (
+        <div
           style={{
-            width: "100%",
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-            padding: "8px 12px",
-            borderRadius: "10px",
-            border: "none",
-            background: "transparent",
-            color: "#dc2626",
-            fontSize: "12px",
-            fontWeight: 600,
-            cursor: "pointer",
-            textAlign: "left",
+            padding: "8px",
+            borderTop: "1px solid var(--sz-glass-border-ambient)",
+            background: "var(--sz-glass-bg-control)",
           }}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-            <polyline points="16 17 21 12 16 7" />
-            <line x1="21" y1="12" x2="9" y2="12" />
-          </svg>
-          <span>Sign Out</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="profile-logout-btn"
+            className="sz-glass-control"
+            onClick={() => {
+              onLogout();
+              onClose();
+            }}
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              padding: "8px 12px",
+              borderRadius: "10px",
+              border: "none",
+              background: "transparent",
+              color: "#dc2626",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: "pointer",
+              textAlign: "left",
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+            <span>Sign Out</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 

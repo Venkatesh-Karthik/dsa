@@ -58,10 +58,19 @@
 
     .dropdown-menu-container {
       background: var(--sz-glass-bg-overlay, var(--island-bg-color));
-      backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
-      -webkit-backdrop-filter: var(--sz-glass-filter-elevated, blur(16px) saturate(155%));
+      backdrop-filter: var(
+        --sz-glass-filter-elevated,
+        blur(16px) saturate(155%)
+      );
+      -webkit-backdrop-filter: var(
+        --sz-glass-filter-elevated,
+        blur(16px) saturate(155%)
+      );
       border: 1px solid var(--sz-glass-border-rim, rgba(255, 255, 255, 0.88));
-      border-bottom-color: var(--sz-glass-border-ambient, rgba(148, 163, 184, 0.28));
+      border-bottom-color: var(
+        --sz-glass-border-ambient,
+        rgba(148, 163, 184, 0.28)
+      );
       overflow-y: auto;
       display: flex;
       flex-direction: column;

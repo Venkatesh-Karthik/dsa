@@ -317,7 +317,10 @@ export const SharedWhiteboardCanvas = forwardRef<
               maxWidth: 420,
             }}
           >
-            <div style={{ fontSize: "18px", fontWeight: 700, marginBottom: "6px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }}>
+            <div
+              data-sz-heading="true"
+              style={{ fontSize: "18px", fontWeight: 700, marginBottom: "6px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }}
+            >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="6" y="4" width="4" height="16" />
                 <rect x="14" y="4" width="4" height="16" />

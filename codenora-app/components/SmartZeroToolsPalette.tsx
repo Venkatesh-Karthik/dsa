@@ -116,6 +116,7 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
   const paletteRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const cardRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const selectionSourceRef = useRef<"keyboard" | "mouse">("keyboard");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [activeFilter, setActiveFilter] = useState<
@@ -555,7 +556,7 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
 
   // Keep keyboard-selected card scrolled cleanly inside the scrollable body
   useEffect(() => {
-    if (!isOpen || activeSelectedIndex < 0) {
+    if (!isOpen || activeSelectedIndex < 0 || selectionSourceRef.current !== "keyboard") {
       return;
     }
     const activeItem = filteredItems[activeSelectedIndex];
@@ -574,11 +575,13 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
+      selectionSourceRef.current = "keyboard";
       setSelectedIndex((prev) =>
         filteredItems.length > 0 ? (prev + 1) % filteredItems.length : 0,
       );
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      selectionSourceRef.current = "keyboard";
       setSelectedIndex((prev) =>
         filteredItems.length > 0
           ? (prev - 1 + filteredItems.length) % filteredItems.length
@@ -618,6 +621,9 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
         <div
           ref={paletteRef}
           className={`cognora-tools-palette ${isDrawer ? "cognora-tools-palette--drawer" : ""}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
         >
         {/* Fixed Header: Search + Filter Tabs */}
         <div className="cognora-tools-palette__header">
@@ -741,7 +747,10 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
                           item.isActive ? "active" : ""
                         }`}
                         onClick={() => handleSelect(item)}
-                        onMouseEnter={() => setSelectedIndex(globalIdx)}
+                        onMouseEnter={() => {
+                          selectionSourceRef.current = "mouse";
+                          setSelectedIndex(globalIdx);
+                        }}
                         draggable={Boolean(item.draggableElementType)}
                         onDragStart={(e) => {
                           if (item.draggableElementType) {

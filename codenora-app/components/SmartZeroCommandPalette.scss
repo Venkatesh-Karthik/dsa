@@ -14,7 +14,10 @@
   margin: 0 auto;
   background: var(--sz-glass-bg-modal, var(--cognora-glass-surface-strong));
   backdrop-filter: var(--sz-glass-filter-modal, blur(20px) saturate(165%));
-  -webkit-backdrop-filter: var(--sz-glass-filter-modal, blur(20px) saturate(165%));
+  -webkit-backdrop-filter: var(
+    --sz-glass-filter-modal,
+    blur(20px) saturate(165%)
+  );
   border: 1px solid var(--sz-glass-border-rim);
   border-bottom-color: var(--sz-glass-border-ambient);
   border-right-color: var(--sz-glass-border-chromatic);

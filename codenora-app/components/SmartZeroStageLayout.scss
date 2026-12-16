@@ -2387,7 +2387,10 @@
   &__card {
     background: var(--sz-glass-bg-elevated, rgba(255, 255, 255, 0.88));
     backdrop-filter: var(--sz-glass-filter-floating, blur(12px) saturate(145%));
-    -webkit-backdrop-filter: var(--sz-glass-filter-floating, blur(12px) saturate(145%));
+    -webkit-backdrop-filter: var(
+      --sz-glass-filter-floating,
+      blur(12px) saturate(145%)
+    );
     border: 1px solid rgba(226, 232, 240, 0.85);
     border-bottom-color: rgba(203, 213, 225, 0.95);
     border-right-color: rgba(203, 213, 225, 0.95);
@@ -2700,9 +2703,13 @@
   position: fixed;
   inset: 0;
   padding: 24px;
+  pointer-events: auto;
   background: var(--sz-glass-bg-backdrop, rgba(15, 23, 42, 0.36));
   backdrop-filter: var(--sz-glass-filter-backdrop, blur(8px) saturate(125%));
-  -webkit-backdrop-filter: var(--sz-glass-filter-backdrop, blur(8px) saturate(125%));
+  -webkit-backdrop-filter: var(
+    --sz-glass-filter-backdrop,
+    blur(8px) saturate(125%)
+  );
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2740,6 +2747,7 @@
 }
 
 .cognora-tools-palette {
+  pointer-events: auto;
   background: var(--sz-glass-bg-modal);
   backdrop-filter: var(--sz-glass-filter-modal);
   -webkit-backdrop-filter: var(--sz-glass-filter-modal);
@@ -2762,7 +2770,7 @@
     margin-right: 4px;
     margin-bottom: 56px;
     border-radius: 22px 22px 14px 14px;
-    border-bottom: 2px solid var(--sz-accent, #2563eb);
+    border-bottom: 1px solid var(--sz-glass-border-ambient);
     box-shadow: var(--sz-glass-shadow-modal), var(--sz-glass-specular-lg);
     animation: cognoraDrawerUp 0.22s var(--sz-ease-liquid);
   }
@@ -2955,6 +2963,8 @@
     min-height: 0;
     position: relative;
     z-index: 1;
+    pointer-events: auto;
+    touch-action: pan-y;
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
@@ -3119,7 +3129,8 @@
       justify-content: center;
       flex-shrink: 0;
       margin-top: 1px;
-      transition: background var(--cognora-liquid-time) var(--cognora-liquid-ease),
+      transition: background var(--cognora-liquid-time)
+          var(--cognora-liquid-ease),
         color var(--cognora-liquid-time) var(--cognora-liquid-ease);
     }
 

@@ -49,7 +49,10 @@
     z-index: 1;
     background-color: var(--sz-glass-bg-backdrop, rgba(15, 23, 42, 0.38));
     backdrop-filter: var(--sz-glass-filter-backdrop, blur(8px) saturate(125%));
-    -webkit-backdrop-filter: var(--sz-glass-filter-backdrop, blur(8px) saturate(125%));
+    -webkit-backdrop-filter: var(
+      --sz-glass-filter-backdrop,
+      blur(8px) saturate(125%)
+    );
 
     animation: Modal__background__fade-in 0.14s linear forwards;
   }
@@ -63,17 +66,24 @@
 
     opacity: 0;
     transform: translateY(10px);
-    animation: Modal__content_fade-in 0.16s var(--sz-ease-liquid, ease-out) 0s forwards;
+    animation: Modal__content_fade-in 0.16s var(--sz-ease-liquid, ease-out) 0s
+      forwards;
 
     position: relative;
     overflow-y: auto;
 
     background: var(--sz-glass-bg-modal, var(--island-bg-color));
     backdrop-filter: var(--sz-glass-filter-modal, blur(20px) saturate(165%));
-    -webkit-backdrop-filter: var(--sz-glass-filter-modal, blur(20px) saturate(165%));
+    -webkit-backdrop-filter: var(
+      --sz-glass-filter-modal,
+      blur(20px) saturate(165%)
+    );
 
     border: 1px solid var(--sz-glass-border-rim, var(--dialog-border-color));
-    border-bottom-color: var(--sz-glass-border-ambient, var(--dialog-border-color));
+    border-bottom-color: var(
+      --sz-glass-border-ambient,
+      var(--dialog-border-color)
+    );
     box-shadow: var(--sz-glass-shadow-modal, var(--modal-shadow)),
       var(--sz-glass-specular-lg, inset 0 1px 0 rgba(255, 255, 255, 0.9));
     border-radius: var(--sz-radius-lg, 20px);

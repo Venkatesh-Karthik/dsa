@@ -10,9 +10,15 @@
   z-index: var(--zIndex-hyperlinkContainer);
   background: var(--sz-glass-bg-overlay, var(--island-bg-color));
   backdrop-filter: var(--sz-glass-filter-floating, blur(12px) saturate(145%));
-  -webkit-backdrop-filter: var(--sz-glass-filter-floating, blur(12px) saturate(145%));
+  -webkit-backdrop-filter: var(
+    --sz-glass-filter-floating,
+    blur(12px) saturate(145%)
+  );
   border: 1px solid var(--sz-glass-border-rim, rgba(255, 255, 255, 0.85));
-  border-bottom-color: var(--sz-glass-border-ambient, rgba(148, 163, 184, 0.28));
+  border-bottom-color: var(
+    --sz-glass-border-ambient,
+    rgba(148, 163, 184, 0.28)
+  );
   border-radius: var(--sz-radius-sm, var(--border-radius-md));
   box-sizing: border-box;
   // to account for LS due to rendering icons after new link created

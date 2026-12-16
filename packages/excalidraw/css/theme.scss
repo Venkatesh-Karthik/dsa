@@ -35,14 +35,14 @@
   --popup-text-inverted-color: #fff;
   --select-highlight-color: #{$color-blue-5};
   --shadow-island: var(
-    --sz-glass-shadow-md,
-    0 14px 32px -6px rgba(15, 23, 42, 0.1)
-  ),
+      --sz-glass-shadow-md,
+      0 14px 32px -6px rgba(15, 23, 42, 0.1)
+    ),
     var(--sz-glass-specular-md, inset 0 1px 0 rgba(255, 255, 255, 0.9));
   --shadow-island-stronger: var(
-    --sz-glass-shadow-lg,
-    0 22px 48px -8px rgba(15, 23, 42, 0.14)
-  ),
+      --sz-glass-shadow-lg,
+      0 22px 48px -8px rgba(15, 23, 42, 0.14)
+    ),
     var(--sz-glass-specular-lg, inset 0 1.5px 1px rgba(255, 255, 255, 0.95));
 
   --button-hover-bg: var(--color-surface-high);

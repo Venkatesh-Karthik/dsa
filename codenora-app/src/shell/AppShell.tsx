@@ -17,8 +17,9 @@ import { SmartZeroProfileDropdown } from "../platform/auth/SmartZeroProfileDropd
 import { usePlatformAuth } from "../platform/context/PlatformAuthContext";
 import { useRouter } from "../platform/router/useRouter";
 import { resolveDomOwnership } from "../platform/utils/domOwnership";
+import { useGlobalHeadingChoreography } from "../platform/motion/headingChoreography";
 import { SZ_LAYERS } from "../platform/constants/layers";
-import { glassSurfaceStyle, SZ_GLASS } from "../platform/constants/liquidGlass";
+import { SZ_GLASS } from "../platform/constants/liquidGlass";
 import {
   type NotebookRecord,
   listNotebooksForOwner,
@@ -34,7 +35,7 @@ import {
   exportNotebookJsonPayload,
 } from "../platform/storage/notebookStore";
 import { HomePage } from "./HomePage";
-import { SmartZeroLogo } from "../../components/SmartZeroLogo";
+import { SmartZeroMark } from "../../components/SmartZeroLogo";
 import {
   IconTeacher,
   IconStudent,
@@ -58,6 +59,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const profileAnchorRef = useRef<HTMLDivElement>(null);
   const { doc, win } = resolveDomOwnership(containerRef.current, ownerDocument, ownerWindow);
+  useGlobalHeadingChoreography(containerRef);
 
   const auth = usePlatformAuth();
   const router = useRouter();
@@ -140,6 +142,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [quickJoinInput, setQuickJoinInput] = useState<string>("");
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [isAboutModalOpen, setIsAboutModalOpen] = useState<boolean>(false);
   const [authModalRole, setAuthModalRole] = useState<"teacher" | "student" | "personal" | undefined>(undefined);
   const [standaloneApi, setStandaloneApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [guestAssociationBannerDismissed, setGuestAssociationBannerDismissed] = useState<boolean>(false);
@@ -407,6 +410,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       className={`smart-zero-app-shell ${className}`}
       data-testid="smart-zero-app-shell"
       style={{
+        position: "relative",
         display: "flex",
         flexDirection: "column",
         height: "100vh",
@@ -414,46 +418,74 @@ export const AppShell: React.FC<AppShellProps> = ({
         fontFamily: SZ_GLASS.fontSans,
       }}
     >
-      {/* Global Navigation Header (Pure Liquid Glass Island) */}
+      {/* Header: Floating Liquid Glass pills on Homepage (zero strip); full bar inside workspaces */}
       <header
         data-testid="app-shell-navbar"
-        className="sz-glass-primary"
-        style={{
-          ...glassSurfaceStyle("primary"),
-          minHeight: "56px",
-          height: "auto",
-          margin: "10px 12px 0 12px",
-          padding: "6px 16px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "8px 12px",
-          maxWidth: "calc(100vw - 24px)",
-          boxSizing: "border-box",
-          position: "relative",
-          zIndex: SZ_LAYERS.NAVIGATION,
-          borderRadius: SZ_GLASS.radiusPill,
-          flexShrink: 0,
-        }}
+        className={mode === "home" ? undefined : "sz-glass-primary"}
+        style={
+          mode === "home"
+            ? {
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                minHeight: "64px",
+                width: "100%",
+                maxWidth: "1280px",
+                margin: "0 auto",
+                padding: "16px clamp(20px, 4vw, 48px) 8px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                boxSizing: "border-box",
+                zIndex: SZ_LAYERS.NAVIGATION,
+                background: "transparent",
+                pointerEvents: "none",
+              }
+            : {
+                minHeight: "54px",
+                height: "auto",
+                width: "100%",
+                maxWidth: "100%",
+                margin: 0,
+                padding: "6px 18px",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px 12px",
+                boxSizing: "border-box",
+                position: "relative",
+                zIndex: SZ_LAYERS.NAVIGATION,
+                borderRadius: 0,
+                borderTop: "none",
+                borderLeft: "none",
+                borderRight: "none",
+                flexShrink: 0,
+              }
+        }
       >
         {/* Brand */}
         <button
           type="button"
           data-testid="app-shell-brand-btn"
           onClick={() => handleSwitchMode("home")}
+          className={mode === "home" ? "sz-home-glass-pill" : undefined}
           style={{
             display: "flex",
             alignItems: "center",
             gap: "10px",
-            background: "transparent",
-            border: "none",
-            padding: 0,
+            background: mode === "home" ? undefined : "transparent",
+            border: mode === "home" ? undefined : "none",
+            padding: mode === "home" ? "6px 14px 6px 8px" : 0,
+            borderRadius: mode === "home" ? "9999px" : undefined,
             cursor: "pointer",
             textAlign: "left",
+            pointerEvents: "auto",
           }}
         >
-          <SmartZeroLogo size={28} showTagline={false} />
+          <SmartZeroMark size={30} />
           <div>
             <div
               style={{
@@ -468,14 +500,14 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
             <div
               style={{
-                fontSize: "9px",
+                fontSize: "9.5px",
                 fontWeight: 600,
                 color: "#64748b",
-                letterSpacing: "0.04em",
+                letterSpacing: "0.05em",
                 textTransform: "uppercase",
               }}
             >
-              Learn by seeing.
+              LEARN BY SEEING.
             </div>
           </div>
         </button>
@@ -597,7 +629,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         )}
 
         {/* User Info & Quick Join */}
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", pointerEvents: "auto" }}>
           {mode === "whiteboard" && (
             <>
               <button
@@ -643,54 +675,60 @@ export const AppShell: React.FC<AppShellProps> = ({
             </>
           )}
 
-          <button
-            type="button"
-            data-testid="quick-join-class-btn"
-            onClick={() => setIsQuickJoinOpen(true)}
-            className="sz-glass-control"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "6px 14px",
-              fontSize: "12px",
-              fontWeight: 600,
-              color: SZ_GLASS.accent,
-              background: "var(--sz-glass-bg-interactive-active)",
-              borderColor: "var(--sz-accent-border)",
-              borderRadius: "20px",
-              cursor: "pointer",
-            }}
-          >
-            <IconKey size={13} color="#2563eb" />
-            <span>Join Class</span>
-          </button>
+          {mode !== "home" && (
+            <button
+              type="button"
+              data-testid="quick-join-class-btn"
+              onClick={() => setIsQuickJoinOpen(true)}
+              className="sz-glass-control"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "6px 14px",
+                fontSize: "12px",
+                fontWeight: 600,
+                color: SZ_GLASS.accent,
+                background: "var(--sz-glass-bg-interactive-active)",
+                borderColor: "var(--sz-accent-border)",
+                borderRadius: "20px",
+                cursor: "pointer",
+              }}
+            >
+              <IconKey size={13} color="#2563eb" />
+              <span>Join Class</span>
+            </button>
+          )}
 
-          {effectiveUser ? (
-            <div ref={profileAnchorRef} style={{ position: "relative" }}>
-              <div
+          <div ref={profileAnchorRef} style={{ position: "relative" }}>
+            {effectiveUser ? (
+              <button
+                type="button"
                 data-testid="app-shell-user-badge"
+                aria-haspopup="menu"
+                aria-expanded={isProfileOpen}
+                aria-label={`Account menu (${effectiveUser.name})`}
                 onClick={() => setIsProfileOpen((prev) => !prev)}
                 className="sz-glass-control"
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "8px",
-                  padding: "4px 10px",
-                  borderRadius: "20px",
+                  gap: mode === "home" ? "6px" : "8px",
+                  padding: mode === "home" ? "4px 8px 4px 4px" : "4px 10px",
+                  borderRadius: "9999px",
                   cursor: "pointer",
                   userSelect: "none",
                 }}
-                title="Account Menu & Switch Role"
+                title={`${effectiveUser.name} (${effectiveUser.role}) — Account Menu`}
               >
                 <div
                   style={{
-                    width: "22px",
-                    height: "22px",
+                    width: mode === "home" ? "28px" : "22px",
+                    height: mode === "home" ? "28px" : "22px",
                     borderRadius: "50%",
                     background: "linear-gradient(145deg, #3b82f6, #1d4ed8)",
                     color: "#ffffff",
-                    fontSize: "11px",
+                    fontSize: mode === "home" ? "12px" : "11px",
                     fontWeight: 700,
                     display: "flex",
                     alignItems: "center",
@@ -700,79 +738,104 @@ export const AppShell: React.FC<AppShellProps> = ({
                 >
                   {(effectiveUser.name || "U").charAt(0).toUpperCase()}
                 </div>
-                <span style={{ fontSize: "12px", fontWeight: 600, color: SZ_GLASS.textPrimary }}>
-                  {effectiveUser.name}
-                </span>
-                <span
-                  style={{
-                    fontSize: "10px",
-                    fontWeight: 700,
-                    textTransform: "uppercase",
-                    color: SZ_GLASS.textMuted,
-                    backgroundColor: "rgba(148, 163, 184, 0.16)",
-                    padding: "2px 6px",
-                    borderRadius: "6px",
-                  }}
-                >
-                  {effectiveUser.role}
-                </span>
+                {mode !== "home" && (
+                  <>
+                    <span style={{ fontSize: "12px", fontWeight: 600, color: SZ_GLASS.textPrimary }}>
+                      {effectiveUser.name}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        textTransform: "uppercase",
+                        color: SZ_GLASS.textMuted,
+                        backgroundColor: "rgba(148, 163, 184, 0.16)",
+                        padding: "2px 6px",
+                        borderRadius: "6px",
+                      }}
+                    >
+                      {effectiveUser.role}
+                    </span>
+                  </>
+                )}
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: SZ_GLASS.textMuted }}>
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
-              </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="app-shell-signin-btn"
+                aria-haspopup="menu"
+                aria-expanded={isProfileOpen}
+                aria-label="Account menu"
+                onClick={() => setIsProfileOpen((prev) => !prev)}
+                className="sz-glass-control"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "4px 8px 4px 4px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: SZ_GLASS.textPrimary,
+                  borderRadius: "9999px",
+                  cursor: "pointer",
+                }}
+                title="Account & Sign In"
+              >
+                <div
+                  style={{
+                    width: "28px",
+                    height: "28px",
+                    borderRadius: "50%",
+                    background: "rgba(148, 163, 184, 0.18)",
+                    color: "#475569",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                </div>
+                {mode !== "home" && <span>Account</span>}
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: SZ_GLASS.textMuted }}>
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+            )}
 
-              <SmartZeroProfileDropdown
-                user={effectiveUser}
-                isOpen={isProfileOpen}
-                anchorEl={profileAnchorRef.current}
-                onClose={() => setIsProfileOpen(false)}
-                onLogout={async () => {
-                  await auth?.logout();
-                  setIsProfileOpen(false);
-                  handleSwitchMode("home");
-                }}
-                onSwitchRole={(targetRole) => {
-                  auth?.setActiveRole(targetRole);
-                  handleSwitchMode(targetRole);
-                }}
-                onSwitchAccount={() => {
-                  setIsAuthModalOpen(true);
-                }}
-                ownerDocument={doc}
-                ownerWindow={win}
-              />
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-testid="app-shell-signin-btn"
-              onClick={() => {
+            <SmartZeroProfileDropdown
+              user={effectiveUser}
+              isOpen={isProfileOpen}
+              anchorEl={profileAnchorRef.current}
+              onClose={() => setIsProfileOpen(false)}
+              onLogout={async () => {
+                await auth?.logout();
+                setIsProfileOpen(false);
+                handleSwitchMode("home");
+              }}
+              onSignIn={() => {
                 setAuthModalRole(undefined);
                 setIsAuthModalOpen(true);
               }}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "6px 14px",
-                fontSize: "12px",
-                fontWeight: 600,
-                color: "#2563eb",
-                backgroundColor: "rgba(37, 99, 235, 0.08)",
-                border: "1px solid rgba(37, 99, 235, 0.2)",
-                borderRadius: "20px",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
+              onAbout={() => {
+                setIsAboutModalOpen(true);
               }}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-                <polyline points="10 17 15 12 10 7" />
-                <line x1="15" y1="12" x2="3" y2="12" />
-              </svg>
-              <span>Sign In</span>
-            </button>
-          )}
+              onSwitchRole={(targetRole) => {
+                auth?.setActiveRole(targetRole);
+                handleSwitchMode(targetRole);
+              }}
+              onSwitchAccount={() => {
+                setIsAuthModalOpen(true);
+              }}
+              ownerDocument={doc}
+              ownerWindow={win}
+            />
+          </div>
         </div>
       </header>
 
@@ -789,6 +852,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               alignItems: "center",
               justifyContent: "space-between",
               gap: "12px",
+              marginTop: mode === "home" ? "64px" : 0,
               padding: "8px 20px",
               backgroundColor: "#eff6ff",
               borderBottom: "1px solid #bfdbfe",
@@ -890,8 +954,21 @@ export const AppShell: React.FC<AppShellProps> = ({
                   setIsAuthModalOpen(true);
                 }
               }}
+              onExploreClassroom={() => {
+                if (effectiveUser?.role === "teacher" || effectiveUser?.role === "admin") {
+                  handleSwitchMode("teacher");
+                } else {
+                  handleSwitchMode("student");
+                }
+              }}
+              onOpenSignIn={() => {
+                setAuthModalRole(undefined);
+                setIsAuthModalOpen(true);
+              }}
+              onAbout={() => setIsAboutModalOpen(true)}
               userName={effectiveUser?.name}
               userRole={effectiveUser?.role || null}
+              userToken={effectiveUser?.token || null}
             />
           ) : isUnauthorizedTeacher ? (
             effectiveUser?.role === "student" || effectiveUser?.role === "personal" ? (
@@ -1144,6 +1221,43 @@ export const AppShell: React.FC<AppShellProps> = ({
           ownerDocument={doc}
           ownerWindow={win}
         />
+      </SmartZeroModal>
+
+      {/* About SMART ZERO Modal */}
+      <SmartZeroModal
+        isOpen={isAboutModalOpen}
+        onClose={() => setIsAboutModalOpen(false)}
+        title="About SMART ZERO"
+        subtitle="LEARN BY SEEING."
+        maxWidth={440}
+        testId="about-smart-zero-modal"
+        ownerDocument={doc}
+        ownerWindow={win}
+        footer={
+          <button
+            type="button"
+            className="sz-glass-button sz-glass-button--primary"
+            onClick={() => setIsAboutModalOpen(false)}
+            style={{
+              padding: "8px 18px",
+              borderRadius: "10px",
+              fontSize: "13px",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Close
+          </button>
+        }
+      >
+        <div style={{ fontSize: "13.5px", lineHeight: 1.6, color: "#334155" }}>
+          <p style={{ marginTop: 0 }}>
+            <strong>SMART ZERO</strong> is an interactive Smart Digital Whiteboard platform designed for visual learning, structured diagrams, step-by-step algorithm walkthroughs, and collaborative teaching.
+          </p>
+          <p style={{ marginBottom: 0, color: "#64748b", fontSize: "12.5px" }}>
+            Draw freely, organize multi-page notebooks, run interactive Teacher Studio sessions, or join live classrooms as a student.
+          </p>
+        </div>
       </SmartZeroModal>
     </div>
   );
