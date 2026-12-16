@@ -33,8 +33,8 @@ export class SmartZeroErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
     console.error(
-      `[COGNORA][ERROR] Subsystem crash caught in <${
-        this.props.componentName || "CognoraSubsystem"
+      `[SMART_ZERO][ERROR] Subsystem crash caught in <${
+        this.props.componentName || "SmartZeroSubsystem"
       }>:`,
       error,
       errorInfo,
@@ -54,7 +54,7 @@ export class SmartZeroErrorBoundary extends React.Component<
 
       return (
         <div
-          className="cognora-error-boundary sz-glass-modal"
+          className="smart-zero-error-boundary sz-glass-modal"
           style={{
             ...glassSurfaceStyle("modal"),
             padding: "14px 18px",

@@ -1,5 +1,5 @@
 """
-Cognora Voice Microservice Server
+Smart Zero Voice Microservice Server
 
 FastAPI server exposing Chatterbox-Turbo TTS on http://127.0.0.1:5005.
 Zero external API keys required.
@@ -26,13 +26,13 @@ service = ChatterboxService.get_instance()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """FastAPI lifespan: initialise model on startup, clean up on shutdown."""
-    print("[COGNORA][VOICE][SERVER] Cognora Voice Service starting — loading Chatterbox-Turbo...")
+    print("[SMART_ZERO][VOICE][SERVER] Smart Zero Voice Service starting — loading Chatterbox-Turbo...")
     asyncio.create_task(service.initialize_model())
     yield
-    print("[COGNORA][VOICE][SERVER] Cognora Voice Service shutting down.")
+    print("[SMART_ZERO][VOICE][SERVER] Smart Zero Voice Service shutting down.")
 
 
-app = FastAPI(title="Cognora Voice Service", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="Smart Zero Voice Service", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -104,7 +104,7 @@ async def synthesize(req: SynthesizeRequest):
         )
 
         print(
-            f"[COGNORA][VOICE][CHATTERBOX][SYNTHESIS_SUCCESS]"
+            f"[SMART_ZERO][VOICE][CHATTERBOX][SYNTHESIS_SUCCESS]"
             f" textLength={len(req.text)} durationMs={duration_ms} audioBytes={len(wav_bytes)}"
         )
 
@@ -119,10 +119,10 @@ async def synthesize(req: SynthesizeRequest):
     except HTTPException:
         raise
     except Exception as e:
-        print(f"[COGNORA][VOICE][CHATTERBOX][SYNTHESIS_ERROR] {e}")
+        print(f"[SMART_ZERO][VOICE][CHATTERBOX][SYNTHESIS_ERROR] {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("COGNORA_VOICE_PORT", 5005))
+    port = int(os.environ.get("SMART_ZERO_VOICE_PORT", os.environ.get("COGNORA_VOICE_PORT", 5005)))
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")

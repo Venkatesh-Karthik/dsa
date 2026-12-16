@@ -1,5 +1,5 @@
 """
-Model Downloader for Cognora Chatterbox-Turbo
+Model Downloader for Smart Zero Chatterbox-Turbo
 Uses hf_transfer for multi-threaded Rust downloads with progress reporting.
 """
 
@@ -15,7 +15,7 @@ from huggingface_hub import snapshot_download
 REPO_ID = "ResembleAI/chatterbox-turbo"
 
 def main():
-    print(f"[COGNORA][VOICE][DOWNLOAD] Starting accelerated download for {REPO_ID}...")
+    print(f"[SMART_ZERO][VOICE][DOWNLOAD] Starting accelerated download for {REPO_ID}...")
     t0 = time.time()
     try:
         path = snapshot_download(
@@ -24,9 +24,9 @@ def main():
             max_workers=8,
         )
         dt = round(time.time() - t0, 1)
-        print(f"[COGNORA][VOICE][DOWNLOAD] SUCCESS! Cached at {path} in {dt}s")
+        print(f"[SMART_ZERO][VOICE][DOWNLOAD] SUCCESS! Cached at {path} in {dt}s")
     except Exception as e:
-        print(f"[COGNORA][VOICE][DOWNLOAD] ERROR: {e}")
+        print(f"[SMART_ZERO][VOICE][DOWNLOAD] ERROR: {e}")
         sys.exit(1)
 
 if __name__ == "__main__":

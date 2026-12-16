@@ -138,7 +138,7 @@ export class ChatterboxProvider implements TTSProvider {
         isTimeout
           ? "Voice synthesis timed out."
           : isUnavailable
-          ? `Chatterbox service is not reachable. Start it with: .\\cognora-voice\\start_voice_service.ps1`
+          ? `Chatterbox service is not reachable. Start it with: .\\smart-zero-voice\\start_voice_service.ps1`
           : errorMessage,
         code,
       );

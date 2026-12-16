@@ -6,7 +6,7 @@ import {
   CognoraContextualPanel,
   type OverlayDirectionalControls,
   type AnalyzeModel,
-} from "../components/CognoraContextualPanel";
+} from "../components/SmartZeroContextualPanel";
 
 describe("CognoraContextualPanel Inspector Overlay Controls", () => {
   const mockOverlayControls: OverlayDirectionalControls = {

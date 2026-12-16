@@ -4,7 +4,7 @@ import {
   deriveCompactGlimpse,
   estimateGlimpseDimensions,
 } from "../components/glimpse-extractor";
-import { computeIntelligentOverlayPosition } from "../components/CognoraOverlayPlacement";
+import { computeIntelligentOverlayPosition } from "../components/SmartZeroOverlayPlacement";
 import { createGenericEntity } from "../ai/visual-primitives/generic-entity";
 import { RenderContext, renderAction } from "../ai/visual-renderer";
 

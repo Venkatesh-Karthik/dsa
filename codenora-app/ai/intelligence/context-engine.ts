@@ -7,7 +7,7 @@
  * Constructs compact, structured context packages for Nemotron 3 Ultra to avoid sending bloated state.
  */
 
-import type { CognoraWorldState } from "./cognora-world-model";
+import type { CognoraWorldState } from "./smart-zero-world-model";
 import type { InputIntent } from "./input-intent";
 
 export interface ResolvedContext {

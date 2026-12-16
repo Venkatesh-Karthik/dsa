@@ -3,12 +3,8 @@ import React, { useRef, useEffect, useState, useMemo } from "react";
 import {
   IconSparkles,
   IconInspect,
-  IconEye,
-  IconCode,
   IconEdit,
   IconAutoAlign,
-  IconGraph,
-  IconBinaryTree,
   IconSelect,
   IconHand,
   IconRectangle,
@@ -21,41 +17,13 @@ import {
   IconImage,
   IconEraser,
   IconFrame,
-  IconGrid,
-  IconTheme,
   IconTrash,
-  IconFolder,
-  IconSave,
-  IconDownload,
   IconSearch,
-  IconKeyboard,
   IconClose,
 } from "./SmartZeroIcons";
 
 import type { DrawingToolType } from "./SmartZeroDrawingToolbar";
-import {
-  VisualElementRegistry,
-  type VisualElementCategory,
-} from "../ai/visual-elements/element-registry";
 import { SmartZeroPortal } from "../src/platform/ui/SmartZeroPortal";
-
-const ELEMENT_CATEGORY_LABELS: Record<VisualElementCategory, string> = {
-  basic_shapes: "Library · Basic Shapes",
-  flowchart: "Library · Flowchart",
-  tables: "Library · Tables",
-  containers: "Library · Containers",
-  swimlanes: "Library · Swimlanes",
-  connectors: "Library · Connectors",
-  timeline: "Library · Timeline & Sequence",
-  mathematics: "Library · Mathematics",
-  charts: "Library · Charts & Data",
-  science: "Library · Science",
-  mind_maps: "Library · Mind Maps",
-  hierarchies: "Library · Hierarchies",
-  relationships: "Library · Relationships",
-  comparison_decision: "Library · Comparison & Decision",
-  cycles: "Library · Cycles",
-};
 
 export interface SmartZeroToolsPaletteProps {
   isOpen: boolean;
@@ -64,19 +32,9 @@ export interface SmartZeroToolsPaletteProps {
   onSelectCanvasTool: (
     tool: DrawingToolType | "diamond" | "line" | "eraser" | "frame",
   ) => void;
-  onSelectCognoraAction: (action: string) => void;
-  onInsertVisualElement?: (elementType: string) => void;
   onManipulationAction?: (action: string) => void;
-  onToggleGrid?: () => void;
-  isGridActive?: boolean;
-  onToggleTheme?: () => void;
-  theme?: "light" | "dark";
-  onSave?: () => void;
-  onExport?: () => void;
-  onImport?: () => void;
+  onAutoAlign?: () => void;
   onClearCanvas?: () => void;
-  onShowShortcuts?: () => void;
-  onFindReplace?: () => void;
 }
 
 export type CognoraToolsPaletteProps = SmartZeroToolsPaletteProps;
@@ -99,19 +57,9 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
   onClose,
   presentationMode = "bottom-drawer",
   onSelectCanvasTool,
-  onSelectCognoraAction,
-  onInsertVisualElement,
   onManipulationAction,
-  onToggleGrid,
-  isGridActive,
-  onToggleTheme,
-  theme = "light",
-  onSave,
-  onExport,
-  onImport,
+  onAutoAlign,
   onClearCanvas,
-  onShowShortcuts,
-  onFindReplace,
 }) => {
   const paletteRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -120,7 +68,7 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [activeFilter, setActiveFilter] = useState<
-    "all" | "library" | "charts_tables" | "math_science" | "manipulation" | "commands"
+    "all" | "canvas" | "arrange"
   >("all");
 
   // Focus search input on open
@@ -166,92 +114,10 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
     };
   }, [isOpen, onClose]);
 
-  // Build items catalogue
+  // Build items catalogue — only genuinely functional, core whiteboard tools & actions
   const allItems: PaletteItem[] = useMemo(() => {
     return [
-      // 1. Smart Zero Intelligence
-      {
-        id: "visualize",
-        label: "Visualize",
-        desc: "Construct diagram from concept",
-        icon: <IconSparkles size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("visualize"),
-      },
-      {
-        id: "analyze",
-        label: "Analyze",
-        desc: "Inspect parameters & steps",
-        icon: <IconInspect size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("analyze"),
-      },
-      {
-        id: "explain",
-        label: "Explain",
-        desc: "Step-by-step logic breakdown",
-        icon: <IconEye size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("explain"),
-      },
-      {
-        id: "code",
-        label: "Code",
-        desc: "Interactive algorithm code",
-        icon: <IconCode size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("code"),
-      },
-      {
-        id: "practice",
-        label: "Practice",
-        desc: "Concept comprehension quiz",
-        icon: <IconEdit size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("practice"),
-      },
-      {
-        id: "auto_align",
-        label: "Auto Align",
-        desc: "Rebalance spacing & clean overlaps",
-        icon: <IconAutoAlign size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("auto_align"),
-      },
-      {
-        id: "what_changed",
-        label: "What Changed",
-        desc: "Diff visual states between steps",
-        icon: <IconEye size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("what_changed"),
-      },
-      {
-        id: "what_if",
-        label: "What If",
-        desc: "Modify parameters to observe changes",
-        icon: <IconInspect size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("what_if"),
-      },
-      {
-        id: "compare",
-        label: "Compare",
-        desc: "Contrast algorithms & paradigms",
-        icon: <IconGraph size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("compare"),
-      },
-      {
-        id: "summarize",
-        label: "Summarize",
-        desc: "Key takeaways & complexities",
-        icon: <IconBinaryTree size={16} color="#3b82f6" />,
-        category: "Smart Zero Intelligence",
-        onSelect: () => onSelectCognoraAction("summarize"),
-      },
-
-      // 2. Canvas Tools
+      // 1. Canvas Tools
       {
         id: "selection",
         label: "Select",
@@ -361,168 +227,48 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
         onSelect: () => onSelectCanvasTool("frame"),
       },
 
-      // 3. Canvas Settings
+      // 2. Edit & Arrange
+      { id: "manip_group", label: "Group Selected", desc: "Group selected elements", icon: <IconFrame size={16} color="#2563eb" />, shortcut: "Ctrl+G", category: "Edit & Arrange", onSelect: () => onManipulationAction?.("group") },
+      { id: "manip_ungroup", label: "Ungroup Selected", desc: "Ungroup selected group", icon: <IconFrame size={16} color="#475569" />, shortcut: "Ctrl+Shift+G", category: "Edit & Arrange", onSelect: () => onManipulationAction?.("ungroup") },
+      { id: "manip_dup", label: "Duplicate Selected", desc: "Duplicate selected elements", icon: <IconEdit size={16} color="#2563eb" />, shortcut: "Ctrl+D", category: "Edit & Arrange", onSelect: () => onManipulationAction?.("duplicate") },
+      { id: "manip_lock", label: "Lock Selected", desc: "Prevent accidental movement or edit", icon: <IconInspect size={16} color="#d97706" />, shortcut: "Ctrl+L", category: "Edit & Arrange", onSelect: () => onManipulationAction?.("lock") },
+      { id: "manip_unlock", label: "Unlock Selected", desc: "Unlock selected elements", icon: <IconInspect size={16} color="#059669" />, category: "Edit & Arrange", onSelect: () => onManipulationAction?.("unlock") },
+      { id: "manip_align_left", label: "Align Left", desc: "Align selected elements to left edge", icon: <IconAutoAlign size={16} color="#2563eb" />, category: "Edit & Arrange", onSelect: () => onManipulationAction?.("align_left") },
+      { id: "manip_align_center", label: "Align Center", desc: "Align horizontal centers", icon: <IconAutoAlign size={16} color="#2563eb" />, category: "Edit & Arrange", onSelect: () => onManipulationAction?.("align_center_x") },
+      { id: "manip_dist_h", label: "Distribute Horizontally", desc: "Equalize horizontal spacing", icon: <IconAutoAlign size={16} color="#059669" />, category: "Edit & Arrange", onSelect: () => onManipulationAction?.("distribute_horizontal") },
+      { id: "manip_fwd", label: "Bring Forward", desc: "Move selection one layer up", icon: <IconArrow size={16} color="#334155" />, shortcut: "Ctrl+]", category: "Edit & Arrange", onSelect: () => onManipulationAction?.("bring_forward") },
+      { id: "manip_bwd", label: "Send Backward", desc: "Move selection one layer down", icon: <IconArrow size={16} color="#334155" />, shortcut: "Ctrl+[", category: "Edit & Arrange", onSelect: () => onManipulationAction?.("send_backward") },
       {
-        id: "toggle_grid",
-        label: "Toggle Grid",
-        desc: isGridActive ? "Turn off dot grid" : "Turn on dot grid",
-        icon: <IconGrid size={16} color="#475569" />,
-        shortcut: "Ctrl+'",
-        isActive: isGridActive,
-        category: "Canvas Settings",
-        onSelect: () => onToggleGrid?.(),
-      },
-      {
-        id: "toggle_theme",
-        label: `Theme: ${theme === "dark" ? "Dark" : "Light"}`,
-        desc: "Switch workspace theme",
-        icon: <IconTheme size={16} color="#475569" />,
-        category: "Canvas Settings",
-        onSelect: () => onToggleTheme?.(),
+        id: "auto_align",
+        label: "Auto Align Canvas",
+        desc: "Rebalance spacing & clean overlaps",
+        icon: <IconSparkles size={16} color="#3b82f6" />,
+        category: "Edit & Arrange",
+        onSelect: () => onAutoAlign?.(),
       },
       {
         id: "clear_canvas",
         label: "Clear Canvas",
         desc: "Reset all elements and visual lesson",
         icon: <IconTrash size={16} color="#ef4444" />,
-        shortcut: "Reset",
         isDanger: true,
-        category: "Canvas Settings",
+        category: "Edit & Arrange",
         onSelect: () => onClearCanvas?.(),
       },
-
-      // 4. Files & Export
-      {
-        id: "import",
-        label: "Open / Import",
-        desc: "Load drawing from disk",
-        icon: <IconFolder size={16} color="#475569" />,
-        shortcut: "Ctrl+O",
-        category: "Files & Export",
-        onSelect: () => onImport?.(),
-      },
-      {
-        id: "save",
-        label: "Save to Disk",
-        desc: "Save drawing to local file",
-        icon: <IconSave size={16} color="#475569" />,
-        shortcut: "Ctrl+S",
-        category: "Files & Export",
-        onSelect: () => onSave?.(),
-      },
-      {
-        id: "export",
-        label: "Export Image",
-        desc: "Export canvas as PNG / SVG",
-        icon: <IconDownload size={16} color="#475569" />,
-        shortcut: "Ctrl+Shift+E",
-        category: "Files & Export",
-        onSelect: () => onExport?.(),
-      },
-
-      // 5. Utilities
-      {
-        id: "find_replace",
-        label: "Find & Replace",
-        desc: "Search text within canvas elements",
-        icon: <IconSearch size={16} color="#475569" />,
-        shortcut: "Ctrl+F",
-        category: "Utilities",
-        onSelect: () => onFindReplace?.(),
-      },
-      {
-        id: "shortcuts",
-        label: "Keyboard Shortcuts",
-        desc: "View complete shortcut cheatcheat",
-        icon: <IconKeyboard size={16} color="#475569" />,
-        shortcut: "?",
-        category: "Utilities",
-        onSelect: () => onShowShortcuts?.(),
-      },
-
-      // 5b. Canvas Manipulation (Phase V)
-      { id: "manip_group", label: "Group Selected", desc: "Group selected elements", icon: <IconFrame size={16} color="#2563eb" />, shortcut: "Ctrl+G", category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("group") },
-      { id: "manip_ungroup", label: "Ungroup Selected", desc: "Ungroup selected group", icon: <IconFrame size={16} color="#475569" />, shortcut: "Ctrl+Shift+G", category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("ungroup") },
-      { id: "manip_dup", label: "Duplicate Selected", desc: "Duplicate selected elements", icon: <IconEdit size={16} color="#2563eb" />, shortcut: "Ctrl+D", category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("duplicate") },
-      { id: "manip_lock", label: "Lock Selected", desc: "Prevent accidental movement or edit", icon: <IconInspect size={16} color="#d97706" />, shortcut: "Ctrl+L", category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("lock") },
-      { id: "manip_unlock", label: "Unlock Selected", desc: "Unlock selected elements", icon: <IconInspect size={16} color="#059669" />, category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("unlock") },
-      { id: "manip_align_left", label: "Align Left", desc: "Align selected elements to left edge", icon: <IconAutoAlign size={16} color="#2563eb" />, category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("align_left") },
-      { id: "manip_align_center", label: "Align Center", desc: "Align horizontal centers", icon: <IconAutoAlign size={16} color="#2563eb" />, category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("align_center_x") },
-      { id: "manip_dist_h", label: "Distribute Horizontally", desc: "Equalize horizontal spacing", icon: <IconAutoAlign size={16} color="#059669" />, category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("distribute_horizontal") },
-      { id: "manip_fwd", label: "Bring Forward", desc: "Move selection one layer up", icon: <IconArrow size={16} color="#334155" />, shortcut: "Ctrl+]", category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("bring_forward") },
-      { id: "manip_bwd", label: "Send Backward", desc: "Move selection one layer down", icon: <IconArrow size={16} color="#334155" />, shortcut: "Ctrl+[", category: "Canvas Manipulation", onSelect: () => onManipulationAction?.("send_backward") },
-
-      // 6. Core Visual Elements Library (Shapes, Flowchart, Tables, Containers, Swimlanes, Connectors, Timeline)
-      ...VisualElementRegistry.listAll().map((def): PaletteItem => {
-        const iconByCat: Record<VisualElementCategory, React.ReactNode> = {
-          basic_shapes: <IconRectangle size={16} color="#2563eb" />,
-          flowchart: <IconDiamond size={16} color="#d97706" />,
-          tables: <IconGrid size={16} color="#0f766e" />,
-          containers: <IconFrame size={16} color="#4f46e5" />,
-          swimlanes: <IconAutoAlign size={16} color="#0284c7" />,
-          connectors: <IconArrow size={16} color="#334155" />,
-          timeline: <IconGraph size={16} color="#7c3aed" />,
-          mathematics: <IconCode size={16} color="#4f46e5" />,
-          charts: <IconGraph size={16} color="#2563eb" />,
-          science: <IconSparkles size={16} color="#059669" />,
-          mind_maps: <IconBinaryTree size={16} color="#7c3aed" />,
-          hierarchies: <IconBinaryTree size={16} color="#0f766e" />,
-          relationships: <IconGraph size={16} color="#334155" />,
-          comparison_decision: <IconDiamond size={16} color="#d97706" />,
-          cycles: <IconAutoAlign size={16} color="#059669" />,
-        };
-        return {
-          id: `lib_${def.type}`,
-          label: def.displayName,
-          desc: def.description,
-          icon: iconByCat[def.category],
-          category: ELEMENT_CATEGORY_LABELS[def.category],
-          draggableElementType: def.type,
-          onSelect: () => onInsertVisualElement?.(def.type),
-        };
-      }),
     ];
   }, [
-    isGridActive,
-    theme,
-    onSelectCognoraAction,
     onSelectCanvasTool,
-    onInsertVisualElement,
     onManipulationAction,
-    onToggleGrid,
-    onToggleTheme,
+    onAutoAlign,
     onClearCanvas,
-    onImport,
-    onSave,
-    onExport,
-    onFindReplace,
-    onShowShortcuts,
   ]);
 
   // Filter items by category filter & search query
   const filteredItems = useMemo(() => {
     const byCategory = allItems.filter((item) => {
       if (activeFilter === "all") return true;
-      if (activeFilter === "library") return item.category.startsWith("Library ·");
-      if (activeFilter === "charts_tables") {
-        return (
-          item.category === "Library · Tables" ||
-          item.category === "Library · Charts & Data"
-        );
-      }
-      if (activeFilter === "math_science") {
-        return (
-          item.category === "Library · Mathematics" ||
-          item.category === "Library · Science"
-        );
-      }
-      if (activeFilter === "manipulation") {
-        return item.category === "Canvas Manipulation";
-      }
-      return (
-        !item.category.startsWith("Library ·") &&
-        item.category !== "Canvas Manipulation"
-      );
+      if (activeFilter === "canvas") return item.category === "Canvas Tools";
+      return item.category === "Edit & Arrange";
     });
 
     if (!searchQuery.trim()) {
@@ -683,11 +429,8 @@ export const SmartZeroToolsPalette: React.FC<SmartZeroToolsPaletteProps> = ({
             {(
               [
                 ["all", "All"],
-                ["library", "Visual Library"],
-                ["charts_tables", "Charts & Tables"],
-                ["math_science", "Math & Science"],
-                ["manipulation", "Manipulation"],
-                ["commands", "Commands"],
+                ["canvas", "Canvas Tools"],
+                ["arrange", "Edit & Arrange"],
               ] as const
             ).map(([key, label]) => {
               const isTabActive = activeFilter === key;

@@ -1,20 +1,20 @@
 /**
- * Cognora Teacher Brain — Adaptive Pedagogical Conductor
+ * Cognora Teacher Brain â€” Adaptive Pedagogical Conductor
  *
  * Sits above raw LLM output and is responsible for:
  * 1. Classifying incoming InputIntent into a TeachingStrategy
  * 2. Reading LearnerState signals to adapt strategy selection dynamically
  * 3. Resolving follow-up questions ("Why?") from the current TeachingMoment
  *    WITHOUT regenerating the lesson (purely local, <5 ms)
- * 4. Computing adaptive granularity — recommending step splits when confusion detected
+ * 4. Computing adaptive granularity â€” recommending step splits when confusion detected
  * 5. Detecting misconceptions and formulating respectful corrections
  * 6. Emitting structured observability logs for every decision
  *
  * Decision priority order:
- *   INTERRUPT → BRANCH_EXIT → PLAYBACK_CONTROL → PACE_CONTROL →
- *   FOCUS_INQUIRY → MISCONCEPTION_DETECTION → WHAT_IF →
- *   LEARNER_ADAPTIVE (SIMPLIFY / ELABORATE based on LearnerState) →
- *   FOLLOW_UP_WHY → FOLLOW_UP_HOW →
+ *   INTERRUPT â†’ BRANCH_EXIT â†’ PLAYBACK_CONTROL â†’ PACE_CONTROL â†’
+ *   FOCUS_INQUIRY â†’ MISCONCEPTION_DETECTION â†’ WHAT_IF â†’
+ *   LEARNER_ADAPTIVE (SIMPLIFY / ELABORATE based on LearnerState) â†’
+ *   FOLLOW_UP_WHY â†’ FOLLOW_UP_HOW â†’
  *   LLM_DELEGATION (EXPLAIN, complex questions)
  */
 
@@ -22,7 +22,7 @@ import type {
   CognoraWorldState,
   WhatIfBranch,
   TeachingDetour,
-} from "./cognora-world-model";
+} from "./smart-zero-world-model";
 import type { InputIntent } from "./input-intent";
 import { ContextEngine, type ResolvedContext } from "./context-engine";
 import { BranchManager } from "./branch-manager";
@@ -60,7 +60,7 @@ export type TeachingStrategy =
  * Used for observability and circuit-breaking on low-confidence paths.
  */
 export interface TeacherConfidence {
-  score: number; // 0.0 – 1.0
+  score: number; // 0.0 â€“ 1.0
   basis: string; // Human-readable justification
 }
 
@@ -143,7 +143,7 @@ export interface TeacherDecision {
 }
 
 // ============================================================================
-// Learner State Update — fired as a side-effect of each decision
+// Learner State Update â€” fired as a side-effect of each decision
 // ============================================================================
 
 export interface LearnerStateUpdate {
@@ -173,7 +173,7 @@ export function computeLearnerUpdate(
       update.confusionDelta = +1;
       update.confidenceDelta = -0.05;
       update.shouldSwitchDepth = "simple";
-      update.reason = "Learner requested simplification — increasing confusion signal";
+      update.reason = "Learner requested simplification â€” increasing confusion signal";
       break;
 
     case "CORRECT":
@@ -186,7 +186,7 @@ export function computeLearnerUpdate(
     case "REPEAT":
       update.confusionDelta = +1;
       update.confidenceDelta = -0.05;
-      update.reason = "Replay / Repeat requested — possible confusion";
+      update.reason = "Replay / Repeat requested â€” possible confusion";
       break;
 
     case "SLOW_DOWN":
@@ -198,13 +198,13 @@ export function computeLearnerUpdate(
     case "SPEED_UP":
       update.paceChange = "faster";
       update.confidenceDelta = +0.05;
-      update.reason = "Pacing increased — confident learner signal";
+      update.reason = "Pacing increased â€” confident learner signal";
       break;
 
     case "ELABORATE":
       update.shouldSwitchDepth = "detailed";
       update.confidenceDelta = +0.03;
-      update.reason = "Learner requested elaboration — curiosity signal";
+      update.reason = "Learner requested elaboration â€” curiosity signal";
       break;
 
     case "PREDICT":
@@ -239,24 +239,24 @@ export function computeLearnerUpdate(
         update.confidenceDelta = -0.05;
         update.reason = "Why/How question with existing confusion signals";
       } else {
-        update.reason = "Why/How question — neutral engagement signal";
+        update.reason = "Why/How question â€” neutral engagement signal";
       }
       break;
 
     default:
-      // EXPLAIN, FOCUS, TRACE, WHAT_IF, SUMMARIZE, VERIFY → neutral / positive
-      update.reason = `Strategy ${decision.strategy} applied — no state degradation`;
+      // EXPLAIN, FOCUS, TRACE, WHAT_IF, SUMMARIZE, VERIFY â†’ neutral / positive
+      update.reason = `Strategy ${decision.strategy} applied â€” no state degradation`;
   }
 
   return update;
 }
 
 // ============================================================================
-// TeacherBrain — static decision engine
+// TeacherBrain â€” static decision engine
 // ============================================================================
 
 export class TeacherBrain {
-  // ── Public API ─────────────────────────────────────────────────────────────
+  // â”€â”€ Public API â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
    * Main entry point.
@@ -322,7 +322,7 @@ export class TeacherBrain {
       return this._buildHowAnswer(moment);
     }
 
-    // "WHAT" — describe the current state
+    // "WHAT" â€” describe the current state
     return {
       explanation: moment.explanation || "The canvas is showing the current algorithmic state.",
       narration: moment.narration || moment.explanation || "Here is the current state.",
@@ -336,7 +336,7 @@ export class TeacherBrain {
    * confused learners who have shown confusion signals and are on a complex step.
    *
    * This number is a HINT to the playback orchestrator; it does not actually
-   * split TeachingMoments — that is the orchestrator's responsibility.
+   * split TeachingMoments â€” that is the orchestrator's responsibility.
    */
   public static computeAdaptiveGranularity(
     student: Readonly<StudentState>,
@@ -349,7 +349,7 @@ export class TeacherBrain {
     const confusion = student.confusionSignals;
     const confidence = student.confidence;
 
-    // Learner is doing well — no extra splits
+    // Learner is doing well â€” no extra splits
     if (confusion === 0 && confidence >= 0.75) {
       return 1;
     }
@@ -362,7 +362,7 @@ export class TeacherBrain {
       return isComplexStep ? 2 : 1;
     }
 
-    // Heavy confusion — max granularity (must be checked BEFORE moderate tier)
+    // Heavy confusion â€” max granularity (must be checked BEFORE moderate tier)
     if (confusion >= 4 || confidence <= 0.2) {
       return 4;
     }
@@ -378,7 +378,7 @@ export class TeacherBrain {
     return 1;
   }
 
-  // ── Private Routing ────────────────────────────────────────────────────────
+  // â”€â”€ Private Routing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private static _route(
     intent: InputIntent,
@@ -388,7 +388,7 @@ export class TeacherBrain {
   ): TeacherDecision {
     const currentMoment = worldState.currentMoment;
 
-    // ── Priority 1: Interruption ───────────────────────────────────────────
+    // â”€â”€ Priority 1: Interruption â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "INTERRUPT") {
       return {
         strategy: "REPEAT",
@@ -401,7 +401,7 @@ export class TeacherBrain {
       };
     }
 
-    // ── Priority 2: Branch Exit ────────────────────────────────────────────
+    // â”€â”€ Priority 2: Branch Exit â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "BRANCH_EXIT") {
       return {
         strategy: "REPLAY",
@@ -414,7 +414,7 @@ export class TeacherBrain {
       };
     }
 
-    // ── Priority 3: Playback Navigation ───────────────────────────────────
+    // â”€â”€ Priority 3: Playback Navigation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "PLAYBACK_CONTROL") {
       const action = intent.parameters.action as
         | "next"
@@ -433,7 +433,7 @@ export class TeacherBrain {
       };
     }
 
-    // ── Priority 4: Pacing Controls ────────────────────────────────────────
+    // â”€â”€ Priority 4: Pacing Controls â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "PACE_CONTROL") {
       const pace = intent.parameters.pace as "slower" | "faster";
       return {
@@ -450,7 +450,7 @@ export class TeacherBrain {
       };
     }
 
-    // ── Priority 5: Focus Inquiry ──────────────────────────────────────────
+    // â”€â”€ Priority 5: Focus Inquiry â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "QUESTION_FOCUS") {
       const target = intent.target || context.targetEntityId;
       const label = context.targetEntityLabel || target;
@@ -466,7 +466,7 @@ export class TeacherBrain {
       };
     }
 
-    // ── Priority 6: Misconception Detection ───────────────────────────────
+    // â”€â”€ Priority 6: Misconception Detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const misconception = this._detectMisconception(intent.rawInput, context, currentMoment);
     if (misconception) {
       return {
@@ -481,7 +481,7 @@ export class TeacherBrain {
       };
     }
 
-    // ── Priority 7: What-If Branching ─────────────────────────────────────
+    // â”€â”€ Priority 7: What-If Branching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "QUESTION_WHAT_IF") {
       const branch = BranchManager.createBranch(
         intent.parameters.fullHypothesis || intent.rawInput,
@@ -503,7 +503,7 @@ export class TeacherBrain {
       }
     }
 
-    // ── Priority 8: Learner-Adaptive Pedagogical Shift (LearnerState-driven) ─
+    // â”€â”€ Priority 8: Learner-Adaptive Pedagogical Shift (LearnerState-driven) â”€
     if (
       intent.intentType === "QUESTION_SIMPLIFY" ||
       this._isConfusionSignalStrong(student) ||
@@ -565,7 +565,7 @@ export class TeacherBrain {
           requiresLLM: false,
           explanation: demonstration.explanation,
           narration: demonstration.narration,
-          reason: "Learner remained confused after simplification — stepping through concrete demonstration",
+          reason: "Learner remained confused after simplification â€” stepping through concrete demonstration",
           semanticFocus: currentMoment?.semanticFocus,
           focusEntityId: context.targetEntityId,
           focusEntityLabel: context.targetEntityLabel,
@@ -606,7 +606,7 @@ export class TeacherBrain {
       };
     }
 
-    // ── Priority 9: Elaborate (depth increase) ────────────────────────────
+    // â”€â”€ Priority 9: Elaborate (depth increase) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "QUESTION_ELABORATE") {
       return {
         strategy: "ELABORATE",
@@ -617,12 +617,12 @@ export class TeacherBrain {
         llmPrompt: `${ContextEngine.formatCompactPromptContext(context)}\n\nLearner Request: ${intent.rawInput}\n\nProvide a technically deeper explanation (3-4 sentences) of this step. Include the underlying invariant, why it holds, and what would break if it didn't.`,
         confidence: {
           score: 0.9,
-          basis: "Explicit elaboration request — Nemotron enrichment required",
+          basis: "Explicit elaboration request â€” Nemotron enrichment required",
         },
       };
     }
 
-    // ── Priority 10: Causal WHY — fully local resolution with Detour support ──
+    // â”€â”€ Priority 10: Causal WHY â€” fully local resolution with Detour support â”€â”€
     if (intent.intentType === "QUESTION_WHY") {
       const followUp = this.resolveFollowUp("WHY", worldState);
       if (followUp) {
@@ -666,10 +666,10 @@ export class TeacherBrain {
           confidence: { score: 0.95, basis: "WHY resolved from TeachingMoment.why + consequence" },
         };
       }
-      // No current moment — fall through to LLM
+      // No current moment â€” fall through to LLM
     }
 
-    // ── Priority 11: Procedural HOW — local then LLM ──────────────────────
+    // â”€â”€ Priority 11: Procedural HOW â€” local then LLM â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (intent.intentType === "QUESTION_HOW") {
       const followUp = this.resolveFollowUp("HOW", worldState);
       if (followUp) {
@@ -686,7 +686,7 @@ export class TeacherBrain {
       }
     }
 
-    // ── Fallback: Delegate to Nemotron 3 Ultra ─────────────────────────────
+    // â”€â”€ Fallback: Delegate to Nemotron 3 Ultra â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const compactContext = ContextEngine.formatCompactPromptContext(context);
 
     // Tailor the prompt style based on learner's preferred depth
@@ -711,12 +711,12 @@ export class TeacherBrain {
       llmPrompt,
       confidence: {
         score: 0.8,
-        basis: "No local resolution found — delegating to Nemotron 3 Ultra",
+        basis: "No local resolution found â€” delegating to Nemotron 3 Ultra",
       },
     };
   }
 
-  // ── Internal helpers ───────────────────────────────────────────────────────
+  // â”€â”€ Internal helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
    * True when the LearnerState has accumulated enough confusion signals
@@ -815,7 +815,7 @@ export class TeacherBrain {
     const explanation = currentMoment.explanation || "";
     const consequence = currentMoment.consequence || "";
 
-    // Heavy confusion — stripped-down single-sentence focus
+    // Heavy confusion â€” stripped-down single-sentence focus
     if (student.confusionSignals >= 4 || student.confidence <= 0.2) {
       return {
         explanation: `Simplified to basics: ${explanation}`,
@@ -825,7 +825,7 @@ export class TeacherBrain {
       };
     }
 
-    // Moderate confusion — keep the why but drop jargon
+    // Moderate confusion â€” keep the why but drop jargon
     return {
       explanation: `Simplified: ${explanation}. Reason: ${why || "to maintain the correct structure."}`,
       narration: `Let's break this down. In ${concept}, we take this action because ${
@@ -836,7 +836,7 @@ export class TeacherBrain {
 
   /**
    * Builds the "Why did this happen?" answer from TeachingMoment fields.
-   * Prioritises why → consequence → explanation — all pre-compiled,
+   * Prioritises why â†’ consequence â†’ explanation â€” all pre-compiled,
    * so this is always local and instant.
    */
   private static _buildWhyAnswer(

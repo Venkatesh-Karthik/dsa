@@ -20,7 +20,7 @@ import {
 } from "./input-intent";
 import { parseNaturalLanguageToCommand } from "../intent-router";
 import { getCommandRiskLevel } from "../commands/command-registry";
-import type { CognoraWorldState } from "./cognora-world-model";
+import type { CognoraWorldState } from "./smart-zero-world-model";
 
 export class IntentEngine {
   /**

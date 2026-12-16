@@ -1,5 +1,5 @@
 """
-Chatterbox TTS Service Singleton for Cognora
+Chatterbox TTS Service Singleton for Smart Zero
 
 Manages lifecycle of Resemble AI's Chatterbox-Turbo model.
 Loads once onto NVIDIA CUDA GPU (or CPU fallback) and keeps warm in memory.
@@ -17,8 +17,8 @@ import numpy as np
 import soundfile as sf
 import torch
 
-logging.basicConfig(level=logging.INFO, format="[COGNORA][VOICE][%(levelname)s] %(message)s")
-logger = logging.getLogger("cognora-voice")
+logging.basicConfig(level=logging.INFO, format="[SMART_ZERO][VOICE][%(levelname)s] %(message)s")
+logger = logging.getLogger("smart-zero-voice")
 
 class ChatterboxService:
     _instance: Optional["ChatterboxService"] = None

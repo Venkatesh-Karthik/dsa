@@ -284,10 +284,10 @@ export default defineConfig(({ mode }) => {
           ],
         },
         manifest: {
-          short_name: "Codenora",
-          name: "Codenora",
+          short_name: "Smart Zero",
+          name: "Smart Zero",
           description:
-            "Codenora is an AI-powered visual learning workspace where you can understand concepts and code through interactive visual explanations.",
+            "Smart Zero — Smart Digital Whiteboard for drawing, sketching, diagramming, and interactive visual learning.",
           icons: [
             {
               src: "android-chrome-192x192.png",
@@ -311,7 +311,7 @@ export default defineConfig(({ mode }) => {
             },
           ],
           start_url: "/",
-          id: "codenora",
+          id: "smart-zero",
           display: "standalone",
           theme_color: "#121212",
           background_color: "#ffffff",

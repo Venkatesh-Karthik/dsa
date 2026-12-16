@@ -25,7 +25,7 @@ import { type SceneState, cloneSceneState } from "../scene-state";
 import type { AuthoritativeSemanticModel } from "../authoritative-model";
 import type { TeachingMoment } from "../teaching-moment";
 import type { SemanticState } from "../semantic-world";
-import type { CognoraWorldState, WhatIfBranch } from "./cognora-world-model";
+import type { CognoraWorldState, WhatIfBranch } from "./smart-zero-world-model";
 
 export class BranchManager {
   /**
@@ -69,9 +69,9 @@ export class BranchManager {
       const val = numMatch ? parseInt(numMatch[1], 10) : undefined;
 
       // Check for edge / relationship hypothesis
-      // e.g. "What if the edge C→D had weight 1 instead of 8?", "C->D had weight 1", "edge A-B was 3"
+      // e.g. "What if the edge Câ†’D had weight 1 instead of 8?", "C->D had weight 1", "edge A-B was 3"
       const edgePattern =
-        /(?:edge\s+)?([A-Za-z0-9_-]+)\s*(?:->|→|to|-)\s*([A-Za-z0-9_-]+)[^\d]*?(?:had\s+weight|weight|was|=|is|to)?\s*(\d+)(?:\s*(?:instead of|rather than)\s*(\d+))?/i;
+        /(?:edge\s+)?([A-Za-z0-9_-]+)\s*(?:->|â†’|to|-)\s*([A-Za-z0-9_-]+)[^\d]*?(?:had\s+weight|weight|was|=|is|to)?\s*(\d+)(?:\s*(?:instead of|rather than)\s*(\d+))?/i;
       const edgeMatch = hypothesis.match(edgePattern);
 
       if (edgeMatch) {
@@ -84,7 +84,7 @@ export class BranchManager {
           targetEntityId: tgt,
           propertyKey: "weight",
           hypotheticalValue: hypVal,
-          description: `Hypothetical weight of ${hypVal} on edge ${src}→${tgt}`,
+          description: `Hypothetical weight of ${hypVal} on edge ${src}â†’${tgt}`,
         };
       } else if (/remove|delete/i.test(lower) && val !== undefined) {
         mutation = {

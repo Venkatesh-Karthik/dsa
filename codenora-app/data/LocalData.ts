@@ -88,7 +88,7 @@ const logStorageDiagnostics = (elements: readonly ExcalidrawElement[]) => {
     const nonDeleted = getNonDeletedElements(elements);
     const sceneSize = JSON.stringify(nonDeleted).length * 2;
     console.warn(
-      `[COGNORA][STORAGE] usage=${(totalStorageBytes / 1024).toFixed(
+      `[SMART_ZERO][STORAGE] usage=${(totalStorageBytes / 1024).toFixed(
         1,
       )}KB, elementCount=${nonDeleted.length}, sceneSize=${(
         sceneSize / 1024
@@ -181,7 +181,7 @@ const saveDataStateToLocalStorage = (
           localStorage.removeItem(k);
         }
         console.warn(
-          `[COGNORA][STORAGE] Purged ${keysToRemove.length} obsolete localStorage keys. Retrying save...`,
+          `[SMART_ZERO][STORAGE] Purged ${keysToRemove.length} obsolete localStorage keys. Retrying save...`,
         );
 
         // Retry saving pruned elements
@@ -202,7 +202,7 @@ const saveDataStateToLocalStorage = (
         return;
       } catch (retryError) {
         console.warn(
-          "[COGNORA][STORAGE] Storage quota still exceeded after cleanup. In-memory lesson remains active and functional.",
+          "[SMART_ZERO][STORAGE] Storage quota still exceeded after cleanup. In-memory lesson remains active and functional.",
         );
       }
 

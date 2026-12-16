@@ -1,9 +1,9 @@
 /**
- * Adaptive Teacher Brain — Comprehensive Test Suite
+ * Adaptive Teacher Brain â€” Comprehensive Test Suite
  *
  * Tests:
  *  1. Strategy selection from InputIntent types
- *  2. LearnerState-driven adaptive strategy (confusion → SIMPLIFY)
+ *  2. LearnerState-driven adaptive strategy (confusion â†’ SIMPLIFY)
  *  3. Follow-up WHY resolution from TeachingMoment (local, no LLM)
  *  4. Follow-up HOW resolution from TeachingMoment (local, no LLM)
  *  5. Adaptive granularity computation
@@ -21,11 +21,11 @@ import {
   type TeacherDecision,
 } from "../ai/intelligence/teacher-brain";
 import { TeacherBrainOrchestrator } from "../ai/intelligence/teacher-brain-orchestrator";
-import { CognoraWorldModel } from "../ai/intelligence/cognora-world-model";
+import { CognoraWorldModel } from "../ai/intelligence/smart-zero-world-model";
 import { IntentEngine } from "../ai/intelligence/intent-engine";
 import { UniversalConceptIntelligenceEngine } from "../ai/universal-engine";
 import { createInputIntent } from "../ai/intelligence/input-intent";
-import type { CognoraWorldState } from "../ai/intelligence/cognora-world-model";
+import type { CognoraWorldState } from "../ai/intelligence/smart-zero-world-model";
 import type { TeachingMoment } from "../ai/teaching-moment";
 import type { SceneState } from "../ai/scene-state";
 
@@ -133,7 +133,7 @@ function buildTeachingMoment(partial: Partial<TeachingMoment> = {}): TeachingMom
 // 1. Strategy Selection from InputIntent Types
 // ============================================================================
 
-describe("TeacherBrain — Strategy Selection", () => {
+describe("TeacherBrain â€” Strategy Selection", () => {
   it("returns REPEAT + pause for INTERRUPT intent", () => {
     const intent = createInputIntent({
       source: "voice",
@@ -289,7 +289,7 @@ describe("TeacherBrain — Strategy Selection", () => {
 // 2. LearnerState-Driven Adaptive Strategy
 // ============================================================================
 
-describe("TeacherBrain — LearnerState Adaptation", () => {
+describe("TeacherBrain â€” LearnerState Adaptation", () => {
   it("proactively selects SIMPLIFY when confusion >= 3 and confidence < 0.4 on a general question", () => {
     const intent = createInputIntent({
       source: "keyboard",
@@ -340,7 +340,7 @@ describe("TeacherBrain — LearnerState Adaptation", () => {
     });
     const decision = TeacherBrain.decide(intent, world);
 
-    // Should NOT be SIMPLIFY — learner is doing well
+    // Should NOT be SIMPLIFY â€” learner is doing well
     expect(decision.strategy).not.toBe("SIMPLIFY");
   });
 
@@ -401,7 +401,7 @@ describe("TeacherBrain — LearnerState Adaptation", () => {
 // 3. Follow-up WHY Resolution (local, from TeachingMoment)
 // ============================================================================
 
-describe("TeacherBrain — Follow-up WHY Resolution", () => {
+describe("TeacherBrain â€” Follow-up WHY Resolution", () => {
   it("resolves WHY fully locally from moment.why + moment.consequence", () => {
     const world = buildMinimalWorldState({
       currentMoment: buildTeachingMoment({
@@ -480,7 +480,7 @@ describe("TeacherBrain — Follow-up WHY Resolution", () => {
 // 4. Follow-up HOW Resolution
 // ============================================================================
 
-describe("TeacherBrain — Follow-up HOW Resolution", () => {
+describe("TeacherBrain â€” Follow-up HOW Resolution", () => {
   it("resolves HOW locally, listing affected entities", () => {
     const world = buildMinimalWorldState({
       currentMoment: buildTeachingMoment({
@@ -517,7 +517,7 @@ describe("TeacherBrain — Follow-up HOW Resolution", () => {
 // 5. Adaptive Granularity Computation
 // ============================================================================
 
-describe("TeacherBrain — Adaptive Granularity", () => {
+describe("TeacherBrain â€” Adaptive Granularity", () => {
   const complexRotationMoment = buildTeachingMoment({
     title: "AVL Right Rotation",
     explanation: "Perform right rotation at unbalanced node. Balance factor check.",
@@ -655,7 +655,7 @@ describe("TeacherBrain — Adaptive Granularity", () => {
 // 6. Misconception Detection
 // ============================================================================
 
-describe("TeacherBrain — Misconception Detection", () => {
+describe("TeacherBrain â€” Misconception Detection", () => {
   it("detects inverted greater-than comparison and returns CORRECT strategy", () => {
     const intent = createInputIntent({
       source: "keyboard",
@@ -730,7 +730,7 @@ describe("TeacherBrain — Misconception Detection", () => {
     });
     const decision = TeacherBrain.decide(intent, world);
 
-    // Should NOT be CORRECT — comparison is factually true
+    // Should NOT be CORRECT â€” comparison is factually true
     expect(decision.strategy).not.toBe("CORRECT");
   });
 });
@@ -739,7 +739,7 @@ describe("TeacherBrain — Misconception Detection", () => {
 // 7. computeLearnerUpdate Purity
 // ============================================================================
 
-describe("computeLearnerUpdate — Pure function verification", () => {
+describe("computeLearnerUpdate â€” Pure function verification", () => {
   const baseStudent = {
     currentConcept: "Binary Search",
     confidence: 0.7,
@@ -861,7 +861,7 @@ describe("computeLearnerUpdate — Pure function verification", () => {
 // 8. Full Real-Lesson Integration (TeacherBrainOrchestrator)
 // ============================================================================
 
-describe("TeacherBrainOrchestrator — Integration", () => {
+describe("TeacherBrainOrchestrator â€” Integration", () => {
   let worldModel: CognoraWorldModel;
   let orchestrator: TeacherBrainOrchestrator;
 

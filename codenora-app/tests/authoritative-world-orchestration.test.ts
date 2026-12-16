@@ -14,7 +14,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
-import { CognoraWorldModel } from "../ai/intelligence/cognora-world-model";
+import { CognoraWorldModel } from "../ai/intelligence/smart-zero-world-model";
 import { UniversalConceptIntelligenceEngine } from "../ai/universal-engine";
 import { TeachingMomentCompiler } from "../ai/teaching-moment";
 import { OrderedOperationEngine } from "../ai/ordered-operation-engine";

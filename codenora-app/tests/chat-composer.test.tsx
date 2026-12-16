@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import { screen, render, fireEvent } from "@testing-library/react";
 
-import { CognoraAIComposer } from "../components/CognoraAIComposer";
+import { CognoraAIComposer } from "../components/SmartZeroAIComposer";
 
 describe("CognoraAIComposer Multiline Composer", () => {
   it("renders textarea with correct placeholder and action buttons", () => {

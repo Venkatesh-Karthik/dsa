@@ -12,13 +12,13 @@ import asyncio
 import os
 import sys
 
-# Ensure cognora-voice is on python path
+# Ensure smart-zero-voice is on python path
 sys.path.insert(0, os.path.dirname(__file__))
 
 from services.chatterbox_service import ChatterboxService
 
 async def run_smoke_test():
-    print("=== COGNORA CHATTERBOX STANDALONE SMOKE TEST ===")
+    print("=== SMART ZERO CHATTERBOX STANDALONE SMOKE TEST ===")
     service = ChatterboxService.get_instance()
     
     print(f"Device: {service.device}")

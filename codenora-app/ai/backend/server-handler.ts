@@ -496,7 +496,7 @@ function classifyVoiceFetchError(err: unknown): {
     ) {
       return {
         code: "CHATTERBOX_SERVICE_UNAVAILABLE",
-        message: `Chatterbox service is not reachable at ${PYTHON_VOICE_SERVICE_URL}. Start it with: .\\cognora-voice\\start_voice_service.ps1`,
+        message: `Chatterbox service is not reachable at ${PYTHON_VOICE_SERVICE_URL}. Start it with: .\\smart-zero-voice\\start_voice_service.ps1`,
       };
     }
   }

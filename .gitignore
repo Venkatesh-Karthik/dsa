@@ -34,8 +34,9 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-cognora-voice/smoke_test_output.wav
-smart-zero-voice/
+smart-zero-voice/.venv/
+smart-zero-voice/smoke_test_output.wav
+cognora-voice/
 *.db
 *.db-shm
 *.db-wal

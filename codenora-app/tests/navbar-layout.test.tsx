@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import { screen, render, fireEvent } from "@testing-library/react";
 
-import { CognoraHeader } from "../components/CognoraHeader";
+import { CognoraHeader } from "../components/SmartZeroHeader";
 
 describe("CognoraHeader Navbar Layout & Controls", () => {
   it("renders 3 distinct groups: left branding & auto-align, center title, right controls", () => {

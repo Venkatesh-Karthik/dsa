@@ -1,7 +1,7 @@
 import { WelcomeScreen } from "@excalidraw/excalidraw/index";
 import React from "react";
 
-import { CognoraMark } from "./CognoraLogo";
+import { SmartZeroMark } from "./SmartZeroLogo";
 
 export const AppWelcomeScreen: React.FC<{
   onCollabDialogOpen?: () => any;
@@ -24,7 +24,7 @@ export const AppWelcomeScreen: React.FC<{
               marginBottom: "8px",
             }}
           >
-            <CognoraMark size={52} color="#0f172a" />
+            <SmartZeroMark size={52} color="#0f172a" />
           </div>
         </WelcomeScreen.Center.Logo>
         <WelcomeScreen.Center.Heading>

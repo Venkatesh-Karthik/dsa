@@ -3066,37 +3066,6 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
     }
   };
 
-  const handlePaletteSelectCognoraAction = (actionId: string) => {
-    setIsToolsPaletteOpen(false);
-    switch (actionId) {
-      case "dijkstra":
-        handleSubmit("Explain Dijkstra's shortest path algorithm step by step");
-        break;
-      case "binary-search":
-        handleSubmit("Explain binary search step by step");
-        break;
-      case "linked-list":
-        handleSubmit("Explain linked list insertion step by step");
-        break;
-      case "avl-tree":
-        handleSubmit("Explain AVL tree rotation step by step");
-        break;
-      case "recursion":
-        handleSubmit("Explain recursion and call stack step by step");
-        break;
-      case "graph-bfs":
-        handleSubmit("Explain BFS graph traversal step by step");
-        break;
-      case "auto-align":
-        handleAutoAlign();
-        break;
-      case "clear-canvas":
-        excalidrawAPI.updateScene({ elements: [] });
-        setTransformationLesson(null);
-        clearSavedLessonSession(getOwnerDoc().defaultView);
-        break;
-    }
-  };
 
   // ============================================================================
   // Derived Contextual Data for Panels & HUDs
@@ -4741,14 +4710,13 @@ export const AITeachingAgent: React.FC<AITeachingAgentProps> = ({
 
       {/* 9. Tools Palette Modal (Discloses All Capabilities) */}
       <CognoraErrorBoundary componentName="CognoraToolsPalette">
-        <CognoraToolsPalette
+        <SmartZeroToolsPalette
           isOpen={isToolsPaletteOpen}
           presentationMode={palettePresentationMode}
           onClose={() => setIsToolsPaletteOpen(false)}
           onSelectCanvasTool={handlePaletteSelectCanvasTool}
-          onSelectCognoraAction={handlePaletteSelectCognoraAction}
-          onInsertVisualElement={handleInsertVisualElement}
           onManipulationAction={handleCanvasManipulation}
+          onAutoAlign={handleAutoAlign}
           onClearCanvas={() => {
             excalidrawAPI.updateScene({ elements: [] });
             setTransformationLesson(null);

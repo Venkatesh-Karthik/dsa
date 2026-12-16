@@ -14,7 +14,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   CognoraWorldModel,
   type CognoraWorldState,
-} from "../ai/intelligence/cognora-world-model";
+} from "../ai/intelligence/smart-zero-world-model";
 import { IntentEngine } from "../ai/intelligence/intent-engine";
 import { ContextEngine } from "../ai/intelligence/context-engine";
 import { TeacherBrain } from "../ai/intelligence/teacher-brain";

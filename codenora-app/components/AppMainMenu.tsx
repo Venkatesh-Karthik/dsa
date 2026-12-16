@@ -9,7 +9,7 @@ import type { Theme } from "@excalidraw/element/types";
 import { LanguageList } from "../app-language/LanguageList";
 
 import { saveDebugState } from "./DebugCanvas";
-import { CognoraMark } from "./CognoraLogo";
+import { SmartZeroMark } from "./SmartZeroLogo";
 
 export const AppMainMenu: React.FC<{
   onCollabDialogOpen: () => any;
@@ -60,7 +60,7 @@ export const AppMainMenu: React.FC<{
             marginTop: "4px",
           }}
         >
-          <CognoraMark size={20} />
+          <SmartZeroMark size={20} />
           <div>
             <div
               style={{

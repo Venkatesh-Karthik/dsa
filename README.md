@@ -1,4 +1,4 @@
-# Cognora
+# Smart Zero
 
 > **AI-Native Visual Learning Environment**  
 > Concepts taught through evolving, verified visual states on an infinite whiteboard.
@@ -7,47 +7,47 @@
 
 ---
 
-## What is Cognora?
+## What is Smart Zero?
 
 Most learning tools teach dynamic concepts using static walls of text or pre-rendered videos that cannot be questioned, inspected, or branched. When you get stuck on a tricky step in an algorithm or system process, text chat provides paragraphs of text, but cannot show you _what changed_ visually.
 
-**Cognora changes this.** It is an AI-native visual tutor built on top of [Excalidraw](https://excalidraw.com). Instead of generating markdown responses alone, Cognora compiles your question into an **authoritative semantic world**, tracks step-by-step state transformations, and renders them onto an interactive canvas.
+**Smart Zero changes this.** It is an AI-native visual tutor built on top of [Excalidraw](https://excalidraw.com). Instead of generating markdown responses alone, Smart Zero compiles your question into an **authoritative semantic world**, tracks step-by-step state transformations, and renders them onto an interactive canvas.
 
 ```
 Learner Question / Spoken Prompt
-               │
-               ▼
+               â”‚
+               â–¼
    [ Multimodal Intent Engine ]
-               │
-               ▼
-       [ Teacher Brain ]  ◄──── Learner State (Confidence, Confusion, Pace)
-               │
-               ▼
-   [ Authoritative Semantic World ]  ◄──── Invariant & Correctness Verification
-               │
-               ▼
+               â”‚
+               â–¼
+       [ Teacher Brain ]  â—„â”€â”€â”€â”€ Learner State (Confidence, Confusion, Pace)
+               â”‚
+               â–¼
+   [ Authoritative Semantic World ]  â—„â”€â”€â”€â”€ Invariant & Correctness Verification
+               â”‚
+               â–¼
        [ Teaching Moments ]  (1-to-1 Step Synchronization)
-               │
-               ▼
+               â”‚
+               â–¼
    [ Visual Composition & Layout ]  (Relationship-Aware, Topology-Preserving)
-               │
-               ▼
-      [ Excalidraw Canvas ]  ◄──── Interactive Whiteboard (The HERO)
-               ▲
-               │
-   ┌───────────┴───────────┐
-   ▼                       ▼
+               â”‚
+               â–¼
+      [ Excalidraw Canvas ]  â—„â”€â”€â”€â”€ Interactive Whiteboard (The HERO)
+               â–²
+               â”‚
+   â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+   â–¼                       â–¼
 [ Contextual Inspector ]   [ Voice 3.0 / ORB ]
 (Analyze, Explain, Code)   (Chatterbox TTS + WebGL Orb)
 ```
 
 ---
 
-## Why Cognora?
+## Why Smart Zero?
 
-- **Meaning Before Pixels**: Large language models often hallucinate coordinates, collapse tree nodes, or cross graph edges. In Cognora, AI reasons about _meaning and transformations_, while deterministic layout engines compute geometry, and correctness engines verify invariants.
-- **Local, Deterministic Detours**: When you ask _"Wait, why did that value update?"_, Cognora evaluates the causal chain directly from the active teaching moment. It answers locally in **0ms** without regenerating the lesson or resetting canvas state.
-- **Isolated What-If Exploration**: Ask _"What if edge C→D had weight 1 instead of 8?"_ Cognora forks an isolated counterfactual branch, computes the ripple effect, and allows you to explore the alternative scenario before returning seamlessly to your main lesson.
+- **Meaning Before Pixels**: Large language models often hallucinate coordinates, collapse tree nodes, or cross graph edges. In Smart Zero, AI reasons about _meaning and transformations_, while deterministic layout engines compute geometry, and correctness engines verify invariants.
+- **Local, Deterministic Detours**: When you ask _"Wait, why did that value update?"_, Smart Zero evaluates the causal chain directly from the active teaching moment. It answers locally in **0ms** without regenerating the lesson or resetting canvas state.
+- **Isolated What-If Exploration**: Ask _"What if edge Câ†’D had weight 1 instead of 8?"_ Smart Zero forks an isolated counterfactual branch, computes the ripple effect, and allows you to explore the alternative scenario before returning seamlessly to your main lesson.
 - **Zero Machine ID Leakage**: Compiler and internal IDs (such as `dijkstra-graph-C` or `dist-table-before`) are automatically sanitized into clean, human-friendly terms (`Node C`, `Distance Table`) in both text and voice.
 
 ---
@@ -66,7 +66,7 @@ Learner Question / Spoken Prompt
   - **Explain**: Pedagogical rationale behind the active step.
   - **Code**: Live multi-language code synchronization highlighting the exact executing line.
   - **Practice**: Interactive challenges and comprehension verification.
-- **Cognora ORB**: Interactive WebGL liquid-glass floating orb providing visual feedback across multi-modal states (`IDLE`, `LISTENING`, `THINKING`, `SPEAKING`, `PAUSED`, `INTERRUPTED`).
+- **Smart Zero ORB**: Interactive WebGL liquid-glass floating orb providing visual feedback across multi-modal states (`IDLE`, `LISTENING`, `THINKING`, `SPEAKING`, `PAUSED`, `INTERRUPTED`).
 - **Voice 3.0 Narration System**: Local neural text-to-speech integration powered by Chatterbox-Turbo with non-blocking graceful visual fallback.
 - **Universal Command System**: Over 30 deterministic `/` slash commands to instantly create structures (`/array`, `/graph`, `/heap`, `/avl`), apply transformations (`/insert`, `/rotate`, `/pop`), or trigger algorithms (`/sort`, `/search`, `/traverse`).
 
@@ -79,28 +79,28 @@ Learner Question / Spoken Prompt
 
 ## System Architecture
 
-Cognora enforces a strict **4-layer architectural separation**:
+Smart Zero enforces a strict **4-layer architectural separation**:
 
 ```
 Layer 1: Semantic World
-  ├── Authoritative entity graph (nodes, values, pointers, weights)
-  ├── Transformation history & causal chains
-  └── Invariant checks & correctness verification
+  â”œâ”€â”€ Authoritative entity graph (nodes, values, pointers, weights)
+  â”œâ”€â”€ Transformation history & causal chains
+  â””â”€â”€ Invariant checks & correctness verification
 
 Layer 2: Teaching Moments
-  ├── Atomic pedagogical steps (stepIndex 1-to-1 synchronized with worldVersion)
-  ├── Semantic focus targets & step rationales
-  └── Local follow-up resolution (WHY, HOW, WHAT)
+  â”œâ”€â”€ Atomic pedagogical steps (stepIndex 1-to-1 synchronized with worldVersion)
+  â”œâ”€â”€ Semantic focus targets & step rationales
+  â””â”€â”€ Local follow-up resolution (WHY, HOW, WHAT)
 
 Layer 3: Visual Composition & Layout
-  ├── Relationship-aware placement (BFS flow layout, tree balancing)
-  ├── Visual primitive factories (ArrayCell, TreeNode, CircleNode, QueueItem)
-  └── Callout placement & collision deflection
+  â”œâ”€â”€ Relationship-aware placement (BFS flow layout, tree balancing)
+  â”œâ”€â”€ Visual primitive factories (ArrayCell, TreeNode, CircleNode, QueueItem)
+  â””â”€â”€ Callout placement & collision deflection
 
 Layer 4: Interactive Canvas (Excalidraw)
-  ├── Whiteboard rendering & smooth element transitions
-  ├── Scene reconciliation (purges temporary pointers on final step)
-  └── Direct user manipulation, sketching, and annotation
+  â”œâ”€â”€ Whiteboard rendering & smooth element transitions
+  â”œâ”€â”€ Scene reconciliation (purges temporary pointers on final step)
+  â””â”€â”€ Direct user manipulation, sketching, and annotation
 ```
 
 ### Why This Separation Matters
@@ -136,7 +136,7 @@ Layer 4: Interactive Canvas (Excalidraw)
 
 ### Optional Services
 
-- **NVIDIA API Key**: Required for full AI-generated dynamic lessons via Nemotron 3 Ultra. Without a key, Cognora operates using deterministic local teaching and mock responses.
+- **NVIDIA API Key**: Required for full AI-generated dynamic lessons via Nemotron 3 Ultra. Without a key, Smart Zero operates using deterministic local teaching and mock responses.
 - **Python 3.10+ (For Local Neural Voice)**: Only needed if running the local Chatterbox-Turbo TTS voice microservice.
 
 ---
@@ -171,7 +171,7 @@ yarn install
 
 ## Environment Variables
 
-Cognora includes a pre-configured `.env.example` file in the root directory.
+Smart Zero includes a pre-configured `.env.example` file in the root directory.
 
 ### 1. Create your `.env` file
 
@@ -193,7 +193,7 @@ Open `.env` in your editor:
 
 ```env
 # ========================================================
-# Cognora AI Teaching Provider Configuration
+# Smart Zero AI Teaching Provider Configuration
 # ========================================================
 
 # Primary Provider: NVIDIA Nemotron 3 Ultra
@@ -222,7 +222,7 @@ COGNORA_VOICE_SERVICE_URL=http://127.0.0.1:5005
 
 ## NVIDIA Nemotron Setup
 
-Cognora's primary AI teaching brain is powered by **NVIDIA Nemotron-3-Ultra-550B**:
+Smart Zero's primary AI teaching brain is powered by **NVIDIA Nemotron-3-Ultra-550B**:
 
 1. Visit [NVIDIA Build](https://build.nvidia.com/).
 2. Search for `nvidia/nemotron-3-ultra-550b-a55b` (or browse Generative Models).
@@ -231,7 +231,7 @@ Cognora's primary AI teaching brain is powered by **NVIDIA Nemotron-3-Ultra-550B
 
 ---
 
-## Running Cognora
+## Running Smart Zero
 
 ### Start the Development Server
 
@@ -246,24 +246,24 @@ The Vite development server will compile the packages and launch the application
 ```
   VITE v5.0.12  ready in 1200 ms
 
-  ➜  Local:   http://localhost:3000/
-  ➜  Network: use --host to expose
+  âžœ  Local:   http://localhost:3000/
+  âžœ  Network: use --host to expose
 ```
 
-Open **`http://localhost:3000`** in your browser to start using Cognora.
+Open **`http://localhost:3000`** in your browser to start using Smart Zero.
 
 ---
 
 ## Optional: Running the Voice Service
 
-Cognora includes an optional local neural text-to-speech service powered by **Chatterbox-Turbo**. It runs locally on port 5005 and requires zero external cloud keys.
+Smart Zero includes an optional local neural text-to-speech service powered by **Chatterbox-Turbo**. It runs locally on port 5005 and requires zero external cloud keys.
 
 ### 1. Set up Python Virtual Environment (One-Time)
 
 From the repository root:
 
 ```bash
-cd cognora-voice
+cd smart-zero-voice
 python -m venv .venv
 ```
 
@@ -287,40 +287,40 @@ pip install -r requirements.txt
 **On Windows (PowerShell):**
 
 ```powershell
-.\cognora-voice\start_voice_service.ps1
+.\smart-zero-voice\start_voice_service.ps1
 ```
 
 **Or directly with Python:**
 
 ```bash
-cd cognora-voice
+cd smart-zero-voice
 python server.py
 ```
 
-The service will start on `http://127.0.0.1:5005`. Cognora will automatically detect the voice service on startup and stream spoken teaching narrations in real-time.
+The service will start on `http://127.0.0.1:5005`. Smart Zero will automatically detect the voice service on startup and stream spoken teaching narrations in real-time.
 
-> [!TIP] If the voice service is offline, Cognora automatically runs in **calm visual-only mode**. No errors or blocking dialogs will appear.
+> [!TIP] If the voice service is offline, Smart Zero automatically runs in **calm visual-only mode**. No errors or blocking dialogs will appear.
 
 ---
 
 ## First Run Walkthrough
 
-Once Cognora is running in your browser:
+Once Smart Zero is running in your browser:
 
 1. **Ask a Teaching Question**: In the bottom pill composer dock, type:
    ```
    Explain how Dijkstra's algorithm works on a 5-node graph step by step
    ```
    and press <kbd>Enter</kbd>.
-2. **Watch the Lesson Compile**: Cognora constructs the 5-node graph, initializes distance tables, and stages the priority queue.
+2. **Watch the Lesson Compile**: Smart Zero constructs the 5-node graph, initializes distance tables, and stages the priority queue.
 3. **Control Lesson Playback**:
    - Click **Play** on the bottom timeline to watch the steps unfold.
-   - Click **Next** (<kbd>→</kbd>) or **Previous** (<kbd>←</kbd>) to step through transformations manually.
+   - Click **Next** (<kbd>â†’</kbd>) or **Previous** (<kbd>â†</kbd>) to step through transformations manually.
    - Adjust the speed multiplier (`0.75x`, `1.0x`, `1.25x`).
 4. **Ask Contextual Follow-Ups**:
-   - _"Why did you pick node C next instead of node B?"_ $\rightarrow$ Cognora resolves the causal reason without resetting the whiteboard.
+   - _"Why did you pick node C next instead of node B?"_ $\rightarrow$ Smart Zero resolves the causal reason without resetting the whiteboard.
    - _"Can you compare the old state and new state together?"_ $\rightarrow$ A temporary before/after comparison detour appears.
-   - _"What if edge C→D had weight 1 instead of 8?"_ $\rightarrow$ An isolated counterfactual branch explores the scenario.
+   - _"What if edge Câ†’D had weight 1 instead of 8?"_ $\rightarrow$ An isolated counterfactual branch explores the scenario.
    - _"Return to lesson"_ $\rightarrow$ Restores the original lesson timeline.
 5. **Inspect the Details**: Open the **Inspector Panel** on the right to view active metrics, code highlights, and invariant proofs.
 
@@ -338,7 +338,7 @@ Once Cognora is running in your browser:
 
 ## Built-In Commands
 
-In addition to natural language, Cognora provides a comprehensive set of deterministic slash commands in the composer dock:
+In addition to natural language, Smart Zero provides a comprehensive set of deterministic slash commands in the composer dock:
 
 ### Structure Creation
 
@@ -384,55 +384,55 @@ In addition to natural language, Cognora provides a comprehensive set of determi
 
 ```
 codenora-monorepo/
-├── package.json               # Root monorepo workspace configuration & scripts
-├── vitest.config.mts          # Test configuration with JSDOM and canvas mocks
-├── .env.example               # Example environment variable configuration
-│
-├── codenora-app/              # Main Cognora Application
-│   ├── index.html             # Application entry HTML
-│   ├── vite.config.mts        # Vite configuration & AI backend plugin
-│   ├── package.json           # App dependencies & run scripts
-│   │
-│   ├── components/            # UI Components & Layouts
-│   │   ├── AITeachingAgent.tsx       # Main teaching workspace controller
-│   │   ├── CognoraHeader.tsx         # Top bar (branding, tools, actions)
-│   │   ├── CognoraTimeline.tsx       # Bottom lesson playback controls
-│   │   ├── CognoraAIComposer.tsx     # Floating command / chat input dock
-│   │   ├── CognoraContextualPanel.tsx# Right Inspector (Analyze/Explain/Code/Practice)
-│   │   └── CognoraOrb/               # Interactive 3D WebGL floating orb
-│   │
-│   ├── ai/                    # Core AI & Visual Intelligence System
-│   │   ├── authoritative-model.ts    # Authoritative semantic domain model
-│   │   ├── conceptual-journey-optimizer.ts # Step un-collapsing & lesson planning
-│   │   ├── counterfactual-engine.ts  # Counterfactual "What-If" branch evaluator
-│   │   ├── layout-engine.ts          # Topology-aware graph & tree layout
-│   │   ├── lesson-playback-controller.ts # Local playback coordinator
-│   │   ├── scene-reconciler.ts       # Canvas state reconciliation & cleanup
-│   │   ├── teaching-moment.ts        # Atomic teaching moment models
-│   │   ├── universal-engine.ts       # Domain compilation & planning engine
-│   │   │
-│   │   ├── backend/                  # Server-side AI & Provider Routers
-│   │   │   ├── server-handler.ts     # HTTP request handlers (/api/ai/teach)
-│   │   │   ├── nemotron-provider.ts  # NVIDIA Nemotron client
-│   │   │   └── vite-plugin.ts        # Vite connect middleware plugin
-│   │   │
-│   │   ├── commands/                 # Slash command registry & executor
-│   │   ├── intelligence/             # TeacherBrain, StudentState, WorldModel
-│   │   ├── visual-primitives/        # Primitive shape builders (Array, Tree, Graph)
-│   │   ├── visual-reasoning/         # Spatial layout & text sanitizers
-│   │   └── voice/                    # Voice queue, preprocessor, speech director
-│   │
-│   └── tests/                 # Test suites (Architecture, Brain, Voice, Playback)
-│
-├── cognora-voice/             # Python Local TTS Microservice
-│   ├── server.py              # FastAPI TTS server (Chatterbox-Turbo)
-│   ├── requirements.txt       # Python dependencies (torch, torchaudio, fastapi)
-│   └── start_voice_service.ps1# Windows startup script
-│
-└── packages/                  # Excalidraw Core Monorepo Packages
-    ├── common/                # Shared utilities & constants
-    ├── element/               # Element primitives, text measurement & geometry
-    └── excalidraw/            # Core Excalidraw canvas component
+â”œâ”€â”€ package.json               # Root monorepo workspace configuration & scripts
+â”œâ”€â”€ vitest.config.mts          # Test configuration with JSDOM and canvas mocks
+â”œâ”€â”€ .env.example               # Example environment variable configuration
+â”‚
+â”œâ”€â”€ codenora-app/              # Main Smart Zero Application
+â”‚   â”œâ”€â”€ index.html             # Application entry HTML
+â”‚   â”œâ”€â”€ vite.config.mts        # Vite configuration & AI backend plugin
+â”‚   â”œâ”€â”€ package.json           # App dependencies & run scripts
+â”‚   â”‚
+â”‚   â”œâ”€â”€ components/            # UI Components & Layouts
+â”‚   â”‚   â”œâ”€â”€ AITeachingAgent.tsx       # Main teaching workspace controller
+â”‚   â”‚   â”œâ”€â”€ Smart ZeroHeader.tsx         # Top bar (branding, tools, actions)
+â”‚   â”‚   â”œâ”€â”€ Smart ZeroTimeline.tsx       # Bottom lesson playback controls
+â”‚   â”‚   â”œâ”€â”€ Smart ZeroAIComposer.tsx     # Floating command / chat input dock
+â”‚   â”‚   â”œâ”€â”€ Smart ZeroContextualPanel.tsx# Right Inspector (Analyze/Explain/Code/Practice)
+â”‚   â”‚   â””â”€â”€ Smart ZeroOrb/               # Interactive 3D WebGL floating orb
+â”‚   â”‚
+â”‚   â”œâ”€â”€ ai/                    # Core AI & Visual Intelligence System
+â”‚   â”‚   â”œâ”€â”€ authoritative-model.ts    # Authoritative semantic domain model
+â”‚   â”‚   â”œâ”€â”€ conceptual-journey-optimizer.ts # Step un-collapsing & lesson planning
+â”‚   â”‚   â”œâ”€â”€ counterfactual-engine.ts  # Counterfactual "What-If" branch evaluator
+â”‚   â”‚   â”œâ”€â”€ layout-engine.ts          # Topology-aware graph & tree layout
+â”‚   â”‚   â”œâ”€â”€ lesson-playback-controller.ts # Local playback coordinator
+â”‚   â”‚   â”œâ”€â”€ scene-reconciler.ts       # Canvas state reconciliation & cleanup
+â”‚   â”‚   â”œâ”€â”€ teaching-moment.ts        # Atomic teaching moment models
+â”‚   â”‚   â”œâ”€â”€ universal-engine.ts       # Domain compilation & planning engine
+â”‚   â”‚   â”‚
+â”‚   â”‚   â”œâ”€â”€ backend/                  # Server-side AI & Provider Routers
+â”‚   â”‚   â”‚   â”œâ”€â”€ server-handler.ts     # HTTP request handlers (/api/ai/teach)
+â”‚   â”‚   â”‚   â”œâ”€â”€ nemotron-provider.ts  # NVIDIA Nemotron client
+â”‚   â”‚   â”‚   â””â”€â”€ vite-plugin.ts        # Vite connect middleware plugin
+â”‚   â”‚   â”‚
+â”‚   â”‚   â”œâ”€â”€ commands/                 # Slash command registry & executor
+â”‚   â”‚   â”œâ”€â”€ intelligence/             # TeacherBrain, StudentState, WorldModel
+â”‚   â”‚   â”œâ”€â”€ visual-primitives/        # Primitive shape builders (Array, Tree, Graph)
+â”‚   â”‚   â”œâ”€â”€ visual-reasoning/         # Spatial layout & text sanitizers
+â”‚   â”‚   â””â”€â”€ voice/                    # Voice queue, preprocessor, speech director
+â”‚   â”‚
+â”‚   â””â”€â”€ tests/                 # Test suites (Architecture, Brain, Voice, Playback)
+â”‚
+â”œâ”€â”€ smart-zero-voice/             # Python Local TTS Microservice
+â”‚   â”œâ”€â”€ server.py              # FastAPI TTS server (Chatterbox-Turbo)
+â”‚   â”œâ”€â”€ requirements.txt       # Python dependencies (torch, torchaudio, fastapi)
+â”‚   â””â”€â”€ start_voice_service.ps1# Windows startup script
+â”‚
+â””â”€â”€ packages/                  # Excalidraw Core Monorepo Packages
+    â”œâ”€â”€ common/                # Shared utilities & constants
+    â”œâ”€â”€ element/               # Element primitives, text measurement & geometry
+    â””â”€â”€ excalidraw/            # Core Excalidraw canvas component
 ```
 
 ---
@@ -459,9 +459,9 @@ yarn fix
 
 ## Testing
 
-Cognora uses [Vitest](https://vitest.dev/) for high-speed unit, integration, and architectural verification.
+Smart Zero uses [Vitest](https://vitest.dev/) for high-speed unit, integration, and architectural verification.
 
-### Run All Cognora Core Suites
+### Run All Smart Zero Core Suites
 
 ```bash
 yarn --cwd ./codenora-app vitest run tests/cognora-teaching-architecture.test.ts tests/teacher-brain.test.ts tests/authoritative-world-orchestration.test.ts tests/voice-queue.test.ts tests/lesson-playback-orchestration.test.ts
@@ -514,10 +514,10 @@ This serves the production bundle on **`http://localhost:5001`**.
 
 ### 2. "Chatterbox service is not reachable" or Voice is silent
 
-- The local voice microservice is optional. If you haven't started it, Cognora will automatically run in visual-only mode.
+- The local voice microservice is optional. If you haven't started it, Smart Zero will automatically run in visual-only mode.
 - To enable local voice, ensure Python 3.10+ is installed, follow the setup in [Running the Voice Service](#optional-running-the-voice-service), and execute:
   ```powershell
-  .\cognora-voice\start_voice_service.ps1
+  .\smart-zero-voice\start_voice_service.ps1
   ```
 - Verify the voice health endpoint returns `200 OK` at `http://127.0.0.1:5005/health`.
 

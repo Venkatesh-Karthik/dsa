@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   computeIntelligentOverlayPosition,
   type OverlayPlacementResult,
-} from "../components/CognoraOverlayPlacement";
+} from "../components/SmartZeroOverlayPlacement";
 
 describe("Cognora Intelligent Overlay Placement Engine", () => {
   const mockAppState = {

@@ -4,7 +4,7 @@ import { OrderedOperationEngine } from "../ai/ordered-operation-engine";
 import { extractOrderedOperations } from "../ai/question-understanding";
 import { BranchManager } from "../ai/intelligence/branch-manager";
 
-import type { CognoraWorldState } from "../ai/intelligence/cognora-world-model";
+import type { CognoraWorldState } from "../ai/intelligence/smart-zero-world-model";
 
 describe("AVL Tree Correctness and Invariant Verification", () => {
   const avlPrompt =
@@ -158,7 +158,7 @@ describe("AVL Tree Correctness and Invariant Verification", () => {
     } as unknown as CognoraWorldState;
 
     const branch = BranchManager.createBranch(
-      "What if the edge C→D had weight 1 instead of 8?",
+      "What if the edge Câ†’D had weight 1 instead of 8?",
       mockWorldState,
     );
 

@@ -4,7 +4,7 @@
 
 Codenora is a **monorepo** comprising the Codenora visual learning application and the underlying editable canvas engine:
 
-- **`codenora-app/`** - Full-featured Codenora web application with Cognora AI visual teaching engine
+- **`codenora-app/`** - Full-featured Smart Zero web application with Smart Zero AI visual teaching engine
 - **`packages/excalidraw/`** - Core editable canvas library
 - **`packages/`** - Core packages: `@excalidraw/common`, `@excalidraw/element`, `@excalidraw/math`, `@excalidraw/utils`
 

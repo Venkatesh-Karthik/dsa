@@ -1,4 +1,4 @@
-import { SmartZeroLogo, CognoraLogo } from "./SmartZeroLogo";
+import { SmartZeroLogo } from "./SmartZeroLogo";
 
 export interface SmartZeroHeaderProps {
   lessonTitle?: string;
@@ -47,7 +47,7 @@ export const SmartZeroHeader: React.FC<SmartZeroHeaderProps> = ({
     <header className="cognora-header" data-purpose="top-navigation-bar">
       {/* Left Group: Cognora Logo & Auto Align */}
       <div className="cognora-header__left">
-        <CognoraLogo size={32} showTagline={true} />
+        <SmartZeroLogo size={32} showTagline={true} />
         {onAutoAlign && (
           <button
             type="button"
