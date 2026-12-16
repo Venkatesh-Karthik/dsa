@@ -85,7 +85,7 @@ import Collab, {
 import { AppFooter } from "./components/AppFooter";
 import { AppMainMenu } from "./components/AppMainMenu";
 import { TopErrorBoundary } from "./components/TopErrorBoundary";
-import { SmartZeroMark, CognoraMark } from "./components/SmartZeroLogo";
+import { SmartZeroMark } from "./components/SmartZeroLogo";
 
 import {
   exportToBackend,
@@ -122,10 +122,7 @@ import DebugCanvas, {
 import { useSimulatedCollaborators } from "./debugCollaborators";
 import { AIComponents } from "./components/AI";
 import { AITeachingAgent } from "./components/AITeachingAgent";
-import {
-  SmartZeroErrorBoundary,
-  CognoraErrorBoundary,
-} from "./components/SmartZeroErrorBoundary";
+import { SmartZeroErrorBoundary } from "./components/SmartZeroErrorBoundary";
 
 import "./index.scss";
 

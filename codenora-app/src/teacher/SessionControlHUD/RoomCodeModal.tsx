@@ -128,7 +128,7 @@ export const RoomCodeModal: React.FC<RoomCodeModalProps> = ({
           Scan or Enter Room Code
         </h2>
         <p style={{ margin: 0, fontSize: "14px", color: "#64748b" }}>
-          Students can join from any device by navigating to CodeNora and entering:
+          Students can join from any device by navigating to Smart Zero and entering:
         </p>
 
         {/* Large 48pt Projector-Friendly Room Code */}
