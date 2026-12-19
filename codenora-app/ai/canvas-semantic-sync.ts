@@ -92,6 +92,9 @@ export function getSemanticKey(el: ExcalidrawElement): string {
 }
 
 function isManagedAiElement(el: ExcalidrawElement): boolean {
+  if (el.customData?.isDsaMcp) {
+    return false;
+  }
   return Boolean(
     el.customData?.dslId ||
       el.customData?.semanticId ||
@@ -152,6 +155,9 @@ export function syncCanvasChangesToSemanticModel(params: {
   // 1. Detect modified or newly added elements
   for (let i = 0; i < nextElements.length; i++) {
     const el = nextElements[i];
+    if (el.customData?.isDsaMcp) {
+      continue;
+    }
     const prev = prevById.get(el.id);
 
     // Handle manual user additions (non-AI elements or manually inserted registry elements)

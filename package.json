@@ -58,7 +58,9 @@
     "build:laser-pointer": "yarn --cwd ./packages/laser-pointer build:esm",
     "build:packages": "yarn build:common && yarn build:fractional-indexing && yarn build:laser-pointer && yarn build:math && yarn build:element && yarn build:excalidraw",
     "build:version": "yarn --cwd ./codenora-app build:version",
-    "build": "yarn --cwd ./codenora-app build",
+    "build": "yarn --cwd ./codenora-app build && yarn build:mcp",
+    "build:mcp": "node ./scripts/build-mcp.js",
+    "mcp:stdio": "node ./dist/mcp-stdio.mjs",
     "build:preview": "yarn --cwd ./codenora-app build:preview",
     "start": "yarn --cwd ./codenora-app start",
     "start:production": "yarn --cwd ./codenora-app start:production",
@@ -92,5 +94,8 @@
   "resolutions": {
     "strip-ansi": "6.0.1"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "^3.25.76"
+  }
 }

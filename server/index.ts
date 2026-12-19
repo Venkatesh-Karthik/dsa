@@ -15,6 +15,8 @@ import { registerSessionRoutes } from "./api/routes/sessionRoutes";
 import { registerWhiteboardRoutes } from "./api/routes/whiteboardRoutes";
 import { registerSubmissionRoutes } from "./api/routes/submissionRoutes";
 import { sessionHub } from "./ws/sessionHub";
+import { dsaBridgeHub, type DsaBridgeHub } from "./mcp/dsaBridgeHub";
+import { createMcpHttpHandler } from "./mcp/httpTransport";
 import { handleAiHttpRoute } from "../codenora-app/ai/backend/server-handler";
 import { runMigrations } from "./db/migrator";
 import { getDatabase, resetDefaultDatabase } from "./db/connection";
@@ -23,6 +25,7 @@ export interface ServerOptions {
   port?: number;
   staticDir?: string;
   dbPath?: string;
+  dsaHub?: DsaBridgeHub;
 }
 
 let routesRegistered = false;
@@ -54,9 +57,21 @@ export function createStandaloneServer(options?: ServerOptions) {
 
   const staticDir =
     options?.staticDir || path.resolve(__dirname, "../codenora-app/build");
+  const activeDsaHub = options?.dsaHub || dsaBridgeHub;
+  const handleMcpHttp = createMcpHttpHandler(activeDsaHub);
 
   // 3. Create HTTP Server
   const server = http.createServer(async (req, res) => {
+    // -1. Handle Streamable HTTP MCP (/mcp) and STDIO-to-Browser Bridge (/api/mcp-bridge/*)
+    const handledMcp = await handleMcpHttp(req, res);
+    if (handledMcp) {
+      return;
+    }
+    const handledBridge = await activeDsaHub.handleBridgeHttp(req, res);
+    if (handledBridge) {
+      return;
+    }
+
     // 0. Handle AI teaching, blueprint planning, capability manifest & voice routes
     const handledAi = await handleAiHttpRoute(req, res);
     if (handledAi) {
@@ -108,12 +123,14 @@ export function createStandaloneServer(options?: ServerOptions) {
     res.end(JSON.stringify({ success: false, error: "Not found" }));
   });
 
-  // 4. Attach WebSocket Server
+  // 4. Attach WebSocket Servers (/ws classroom hub + /ws/mcp DSA Notebook live bridge)
   sessionHub.attach(server);
+  activeDsaHub.attach(server);
 
   return {
     server,
     sessionHub,
+    dsaHub: activeDsaHub,
     listen: (
       port = options?.port || 3000,
     ): Promise<{ port: number; close: () => Promise<void> }> => {
@@ -127,6 +144,9 @@ export function createStandaloneServer(options?: ServerOptions) {
             close: () =>
               new Promise<void>((resClose) => {
                 sessionHub.close();
+                if (options?.dsaHub) {
+                  activeDsaHub.close();
+                }
                 server.close(() => resClose());
               }),
           });

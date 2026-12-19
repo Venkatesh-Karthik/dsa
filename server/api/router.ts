@@ -112,11 +112,12 @@ export class ApiRouter {
     const rawUrl = req.url || "/";
     const [pathPart, queryPart] = rawUrl.split("?");
 
-    // Only process routes starting with /api/ (except /api/ai/ and /api/voice/ which are reserved for the AI plugin)
+    // Only process routes starting with /api/ (except /api/ai/, /api/voice/, and /api/mcp-bridge/ which are handled separately)
     if (
       !pathPart.startsWith("/api/") ||
       pathPart.startsWith("/api/ai/") ||
-      pathPart.startsWith("/api/voice/")
+      pathPart.startsWith("/api/voice/") ||
+      pathPart.startsWith("/api/mcp-bridge/")
     ) {
       if (next) {
         next();

@@ -151,16 +151,16 @@
   font-family: var(--cognora-font-sans) !important;
 }
 
-// Suppress default Excalidraw UI bars
-.excalidraw .App-menu,
-.excalidraw .layer-ui__wrapper__top-right,
-.excalidraw .layer-ui__wrapper__footer-right,
-.excalidraw .layer-ui__wrapper__footer-left,
-.excalidraw .App-toolbar-container,
-.excalidraw .App-toolbar,
-.excalidraw .zen-mode-transition,
-.excalidraw .zoom-actions,
-.excalidraw .undo-redo-buttons {
+// Suppress default Excalidraw UI bars only when legacy Cognora stage is mounted
+.excalidraw:has(.cognora-stage-root) .App-menu,
+.excalidraw:has(.cognora-stage-root) .layer-ui__wrapper__top-right,
+.excalidraw:has(.cognora-stage-root) .layer-ui__wrapper__footer-right,
+.excalidraw:has(.cognora-stage-root) .layer-ui__wrapper__footer-left,
+.excalidraw:has(.cognora-stage-root) .App-toolbar-container,
+.excalidraw:has(.cognora-stage-root) .App-toolbar,
+.excalidraw:has(.cognora-stage-root) .zen-mode-transition,
+.excalidraw:has(.cognora-stage-root) .zoom-actions,
+.excalidraw:has(.cognora-stage-root) .undo-redo-buttons {
   display: none !important;
 }
 

@@ -85,12 +85,10 @@
     }
   }
 
-  /* Favor Cognora stage design over duplicate legacy toolbars */
-  .App-toolbar,
-  .App-toolbar-content {
-    display: none !important;
-  }
-  .layer-ui__wrapper__footer-left {
+  /* Favor Cognora stage design only when AITeachingAgent stage is mounted */
+  &:has(.cognora-stage-root) .App-toolbar,
+  &:has(.cognora-stage-root) .App-toolbar-content,
+  &:has(.cognora-stage-root) .layer-ui__wrapper__footer-left {
     display: none !important;
   }
 }

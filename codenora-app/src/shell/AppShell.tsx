@@ -42,9 +42,18 @@ import {
   IconWhiteboard,
   IconKey,
 } from "../components/icons/PlatformIcons";
-import { AITeachingAgent } from "../../components/AITeachingAgent";
-import { SmartZeroErrorBoundary } from "../../components/SmartZeroErrorBoundary";
 import { SmartZeroModal } from "../platform/ui/SmartZeroModal";
+import { useDsaMcpBridge } from "../dsa-mcp/useDsaMcpBridge";
+import { McpStatusWidget } from "../dsa-mcp/McpStatusWidget";
+import {
+  DsaComponentPalette,
+  DSA_COMPONENT_DRAG_MIME,
+  type PaletteDragPayload,
+} from "../dsa-mcp/DsaComponentPalette";
+import { LearningSessionCard } from "../dsa-mcp/LearningSessionCard";
+import { DsaContextualToolbar } from "../dsa-mcp/DsaContextualToolbar";
+import { DsaDeveloperInspector } from "../dsa-mcp/DsaDeveloperInspector";
+import type { InteractionStyle } from "../../../server/dsa/learningSessionModel";
 
 export const AppShell: React.FC<AppShellProps> = ({
   initialMode,
@@ -111,6 +120,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     if (currentPath.startsWith("/join/")) return "student";
     if (currentPath.startsWith("/teacher")) return "teacher";
     if (currentPath.startsWith("/student")) return "student";
+    if (currentPath === "/classroom" || currentPath === "/library") return "home";
     if (currentPath === "/whiteboard") return "whiteboard";
 
     const currentSearch = router?.search || win?.location?.search || "";
@@ -130,7 +140,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
     if (currentUser?.role === "student") return "student";
     if (currentUser?.role === "teacher" || currentUser?.role === "admin") return "teacher";
-    return "home";
+    return "whiteboard";
   });
 
   const [roomCodeToJoin, setRoomCodeToJoin] = useState<string>(() => {
@@ -143,12 +153,15 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState<boolean>(false);
+  const [isMcpModalOpen, setIsMcpModalOpen] = useState<boolean>(false);
+  const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
+  const [isDevInspectorOpen, setIsDevInspectorOpen] = useState<boolean>(false);
   const [authModalRole, setAuthModalRole] = useState<"teacher" | "student" | "personal" | undefined>(undefined);
   const [standaloneApi, setStandaloneApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [guestAssociationBannerDismissed, setGuestAssociationBannerDismissed] = useState<boolean>(false);
   const [notebooksVersion, setNotebooksVersion] = useState<number>(0);
 
-  // Active multi-notebook state (does not auto-create a notebook until the user creates/opens one)
+  // Active multi-notebook state (auto-creates Notebook 1 when entering whiteboard directly)
   const [activeNotebook, setActiveNotebook] = useState<NotebookRecord | null>(() => {
     const activeId = getActiveNotebookId(win);
     if (activeId) {
@@ -159,6 +172,9 @@ export const AppShell: React.FC<AppShellProps> = ({
     if (list[0]) {
       setActiveNotebookId(list[0].id, win);
       return list[0];
+    }
+    if (mode === "whiteboard") {
+      return createNotebook({ ownerId: effectiveUser?.id }, win);
     }
     return null;
   });
@@ -192,6 +208,8 @@ export const AppShell: React.FC<AppShellProps> = ({
       setMode("teacher");
     } else if (p.startsWith("/student")) {
       setMode("student");
+    } else if (p === "/classroom" || p === "/library") {
+      setMode("home");
     } else if (p === "/whiteboard") {
       setMode("whiteboard");
     } else if (p === "/" || p === "") {
@@ -225,7 +243,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         setMode("student");
         return;
       }
-      setMode("home");
+      setMode("whiteboard");
     }
   }, [router?.pathname, router?.search, initialMode, win, currentUser?.role]);
 
@@ -238,8 +256,10 @@ export const AppShell: React.FC<AppShellProps> = ({
           !url.pathname.startsWith("/join/") &&
           !url.pathname.startsWith("/teacher") &&
           !url.pathname.startsWith("/student") &&
+          url.pathname !== "/classroom" &&
+          url.pathname !== "/library" &&
           url.pathname !== "/whiteboard" &&
-          mode !== "home"
+          mode !== "whiteboard"
         ) {
           url.searchParams.set("mode", mode);
           win.history.replaceState({}, "", url.toString());
@@ -251,10 +271,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   const handleSwitchMode = (newMode: AppExperienceMode) => {
     setMode(newMode);
     if (router?.navigate) {
-      if (newMode === "home") router.navigate("/");
+      if (newMode === "home") router.navigate("/classroom");
       else if (newMode === "teacher") router.navigate("/teacher");
       else if (newMode === "student") router.navigate("/student");
-      else if (newMode === "whiteboard") router.navigate("/whiteboard");
+      else if (newMode === "whiteboard") router.navigate("/");
     }
   };
 
@@ -347,6 +367,73 @@ export const AppShell: React.FC<AppShellProps> = ({
     // Only recompute when switching to a different notebook
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeNotebook?.id]);
+
+  const activePageId =
+    activeNotebook?.activePageId || activeNotebook?.pages?.[0]?.id || "page-1";
+
+  const dsaMcpStatus = useDsaMcpBridge({
+    excalidrawAPI: standaloneApi,
+    notebookId: activeNotebook?.id || "default",
+    notebookTitle: activeNotebook?.title || "DSA Notebook",
+    pageId: activePageId,
+    ownerWindow: win,
+    enabled: mode === "whiteboard",
+  });
+
+  // Global DSA Undo / Redo shortcuts (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y)
+  useEffect(() => {
+    if (mode !== "whiteboard" || !win) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey && dsaMcpStatus.canUndo) {
+        e.preventDefault();
+        dsaMcpStatus.undoDsa();
+      } else if (
+        ((key === "z" && e.shiftKey) || key === "y") &&
+        dsaMcpStatus.canRedo
+      ) {
+        e.preventDefault();
+        dsaMcpStatus.redoDsa();
+      }
+    };
+    win.addEventListener("keydown", handleKeyDown);
+    return () => win.removeEventListener("keydown", handleKeyDown);
+  }, [
+    mode,
+    win,
+    dsaMcpStatus.canUndo,
+    dsaMcpStatus.canRedo,
+    dsaMcpStatus.undoDsa,
+    dsaMcpStatus.redoDsa,
+  ]);
+
+  const activePageRecord = useMemo(() => {
+    if (!activeNotebook) return undefined;
+    return (
+      activeNotebook.pages.find((p) => p.id === activePageId) ||
+      activeNotebook.pages[0]
+    );
+  }, [activeNotebook, activePageId]);
+
+  const hasCanvasContent = useMemo(() => {
+    const pageHasElements = Boolean(
+      activePageRecord?.elements?.some((e: any) => !e?.isDeleted),
+    );
+    const dsa = dsaMcpStatus.dsaState;
+    const dsaHasContent = Boolean(
+      dsa &&
+        (Object.keys(dsa.structures).length > 0 ||
+          Object.keys(dsa.pointers).length > 0 ||
+          Object.keys(dsa.variables).length > 0 ||
+          dsa.userAnnotations.length > 0),
+    );
+    return pageHasElements || dsaHasContent;
+  }, [activePageRecord, dsaMcpStatus.dsaState]);
 
   const handleNotebookPagesChange = React.useCallback(
     (pages: any[], activePageId: string) => {
@@ -444,17 +531,17 @@ export const AppShell: React.FC<AppShellProps> = ({
                 pointerEvents: "none",
               }
             : {
-                minHeight: "54px",
-                height: "auto",
+                minHeight: "44px",
+                height: "44px",
                 width: "100%",
                 maxWidth: "100%",
                 margin: 0,
-                padding: "6px 18px",
+                padding: "0 14px",
                 display: "flex",
-                flexWrap: "wrap",
+                flexWrap: "nowrap",
                 alignItems: "center",
                 justifyContent: "space-between",
-                gap: "8px 12px",
+                gap: "10px",
                 boxSizing: "border-box",
                 position: "relative",
                 zIndex: SZ_LAYERS.NAVIGATION,
@@ -462,69 +549,146 @@ export const AppShell: React.FC<AppShellProps> = ({
                 borderTop: "none",
                 borderLeft: "none",
                 borderRight: "none",
+                borderBottom: "1px solid #e4e4e7",
+                background: "rgba(255, 255, 255, 0.94)",
+                boxShadow: "none",
                 flexShrink: 0,
               }
         }
       >
-        {/* Brand */}
-        <button
-          type="button"
-          data-testid="app-shell-brand-btn"
-          onClick={() => handleSwitchMode("home")}
-          className={mode === "home" ? "sz-home-glass-pill" : undefined}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-            background: mode === "home" ? undefined : "transparent",
-            border: mode === "home" ? undefined : "none",
-            padding: mode === "home" ? "6px 14px 6px 8px" : 0,
-            borderRadius: mode === "home" ? "9999px" : undefined,
-            cursor: "pointer",
-            textAlign: "left",
-            pointerEvents: "auto",
-          }}
-        >
-          <SmartZeroMark size={30} />
-          <div>
-            <div
-              style={{
-                fontSize: "15px",
-                fontWeight: 800,
-                color: "#0f172a",
-                letterSpacing: "-0.02em",
-                lineHeight: 1.1,
-              }}
-            >
-              SMART ZERO
-            </div>
-            <div
-              style={{
-                fontSize: "9.5px",
-                fontWeight: 600,
-                color: "#64748b",
-                letterSpacing: "0.05em",
-                textTransform: "uppercase",
-              }}
-            >
-              LEARN BY SEEING.
-            </div>
-          </div>
-        </button>
-
-        {/* Role-Scoped Navigation Switcher (Hidden on Homepage) */}
-        {mode !== "home" && (
-          <nav
-            data-testid="experience-mode-nav"
-            className="sz-glass-control"
+        {/* Left: Compact Brand + Document Workspace Controls */}
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, pointerEvents: "auto" }}>
+          <button
+            type="button"
+            data-testid="app-shell-brand-btn"
+            onClick={() => handleSwitchMode("whiteboard")}
+            className={mode === "home" ? "sz-home-glass-pill" : undefined}
             style={{
               display: "flex",
               alignItems: "center",
-              padding: "3px 4px",
-              borderRadius: "9999px",
-              gap: "2px",
+              gap: "8px",
+              background: mode === "home" ? undefined : "transparent",
+              border: mode === "home" ? undefined : "none",
+              padding: mode === "home" ? "6px 14px 6px 8px" : 0,
+              borderRadius: mode === "home" ? "9999px" : undefined,
+              cursor: "pointer",
+              textAlign: "left",
+              pointerEvents: "auto",
+              flexShrink: 0,
             }}
           >
+            <SmartZeroMark size={mode === "home" ? 30 : 22} />
+            <span
+              style={{
+                fontSize: mode === "home" ? "15px" : "13.5px",
+                fontWeight: mode === "home" ? 800 : 600,
+                color: "#18181b",
+                letterSpacing: "-0.02em",
+                lineHeight: 1.1,
+                whiteSpace: "nowrap",
+              }}
+            >
+              DSA Notebook
+            </span>
+          </button>
+
+          {mode === "whiteboard" && activeNotebook && (
+            <>
+              <span aria-hidden="true" style={{ color: "#d4d4d8", fontSize: "14px" }}>
+                /
+              </span>
+              <NotebookWorkspaceBar
+                variant="topbar"
+                excalidrawAPI={standaloneApi}
+                activeNotebook={activeNotebook}
+                onSelectNotebook={(nb) => {
+                  setActiveNotebookId(nb.id, win);
+                  setActiveNotebook(nb);
+                  setNotebooksVersion((v) => v + 1);
+                }}
+                userId={effectiveUser?.id}
+                userToken={effectiveUser?.token}
+                apiBaseUrl={apiBaseUrl}
+                saveStatus={dsaMcpStatus.saveStatus}
+                isDevInspectorOpen={isDevInspectorOpen}
+                onToggleDevInspector={() => setIsDevInspectorOpen((v) => !v)}
+                ownerDocument={doc}
+                ownerWindow={win}
+              />
+            </>
+          )}
+        </div>
+
+        {/* Center Navigation / Interaction Style */}
+        {mode !== "home" && (
+          <nav
+            data-testid="experience-mode-nav"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              pointerEvents: "auto",
+            }}
+          >
+            {mode === "whiteboard" ? (
+              <div
+                data-testid="interaction-mode-switcher"
+                role="group"
+                aria-label="Workspace interaction style"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: "2px",
+                  borderRadius: "8px",
+                  background: "#f4f4f5",
+                  border: "1px solid #e4e4e7",
+                  gap: "2px",
+                  flexShrink: 0,
+                }}
+              >
+                {(
+                  [
+                    { id: "teach", label: "Teach" },
+                    { id: "practice", label: "Practice" },
+                    { id: "collaborate", label: "Collaborate" },
+                  ] as Array<{ id: InteractionStyle; label: string }>
+                ).map((item) => {
+                  const active = dsaMcpStatus.interactionMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`interaction-mode-${item.id}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        dsaMcpStatus.setInteractionMode(item.id);
+                        if (item.id === "practice") {
+                          setIsPaletteOpen(true);
+                        }
+                      }}
+                      style={{
+                        padding: "3px 10px",
+                        fontSize: "11.5px",
+                        fontWeight: active ? 600 : 500,
+                        borderRadius: "6px",
+                        border: "none",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                        backgroundColor: active ? "#ffffff" : "transparent",
+                        color: active ? "#18181b" : "#71717a",
+                        boxShadow: active
+                          ? "0 1px 2px rgba(9, 9, 11, 0.06)"
+                          : "none",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
             <button
               type="button"
               data-testid="switch-mode-home-btn"
@@ -532,45 +696,47 @@ export const AppShell: React.FC<AppShellProps> = ({
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "6px",
-                padding: "6px 12px",
+                gap: "5px",
+                padding: "4px 8px",
                 fontSize: "12px",
-                fontWeight: 600,
-                borderRadius: "9999px",
+                fontWeight: 500,
+                borderRadius: "6px",
                 border: "none",
                 cursor: "pointer",
-                transition: "all 0.15s ease",
                 backgroundColor: "transparent",
-                color: "#64748b",
+                color: "#71717a",
+                whiteSpace: "nowrap",
               }}
             >
               <span>Notebooks</span>
             </button>
 
-            <button
-              type="button"
-              data-testid="switch-mode-whiteboard-btn"
-              onClick={() => handleSwitchMode("whiteboard")}
-              className={mode === "whiteboard" ? "sz-glass-control" : undefined}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "6px 14px",
-                fontSize: "12px",
-                fontWeight: 600,
-                borderRadius: "9999px",
-                border: "none",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
-                backgroundColor: mode === "whiteboard" ? "rgba(255, 255, 255, 0.86)" : "transparent",
-                color: mode === "whiteboard" ? "#2563eb" : "#64748b",
-                boxShadow: mode === "whiteboard" ? "0 2px 6px rgba(15, 23, 42, 0.08)" : "none",
-              }}
-            >
-              <IconWhiteboard size={14} color={mode === "whiteboard" ? "#2563eb" : "#64748b"} />
-              <span>Interactive Whiteboard</span>
-            </button>
+            {(mode !== "whiteboard" ||
+              effectiveUser?.role === "teacher" ||
+              effectiveUser?.role === "admin" ||
+              effectiveUser?.role === "student") && (
+              <button
+                type="button"
+                data-testid="switch-mode-whiteboard-btn"
+                onClick={() => handleSwitchMode("whiteboard")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "4px 10px",
+                  fontSize: "12px",
+                  fontWeight: mode === "whiteboard" ? 600 : 500,
+                  borderRadius: "6px",
+                  border: "none",
+                  cursor: "pointer",
+                  backgroundColor: mode === "whiteboard" ? "#f4f4f5" : "transparent",
+                  color: mode === "whiteboard" ? "#18181b" : "#71717a",
+                }}
+              >
+                <IconWhiteboard size={14} color={mode === "whiteboard" ? "#2563eb" : "#71717a"} />
+                <span>Whiteboard</span>
+              </button>
+            )}
 
             {(effectiveUser?.role === "teacher" || effectiveUser?.role === "admin") && (
               <button
@@ -628,54 +794,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           </nav>
         )}
 
-        {/* User Info & Quick Join */}
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", pointerEvents: "auto" }}>
+        {/* Right: Compact AI Status & Account */}
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", pointerEvents: "auto", flexShrink: 0 }}>
           {mode === "whiteboard" && (
-            <>
-              <button
-                type="button"
-                onClick={() => (win as any)?.__cognoraAutoAlign?.()}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "5px 12px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  color: "#475569",
-                  background: "rgba(15, 23, 42, 0.04)",
-                  border: "1px solid rgba(226, 232, 240, 0.8)",
-                  borderRadius: "20px",
-                  cursor: "pointer",
-                }}
-                title="Auto Align Entities"
-              >
-                Auto Align
-              </button>
-              <button
-                type="button"
-                onClick={() => (win as any)?.__cognoraToggleInspector?.()}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "5px 12px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  color: "#2563eb",
-                  background: "rgba(37, 99, 235, 0.08)",
-                  border: "1px solid rgba(37, 99, 235, 0.2)",
-                  borderRadius: "20px",
-                  cursor: "pointer",
-                }}
-                title="Inspector"
-              >
-                Inspector
-              </button>
-            </>
+            <McpStatusWidget
+              status={dsaMcpStatus}
+              notebookTitle={activeNotebook?.title}
+              isOpen={isMcpModalOpen}
+              onOpenChange={setIsMcpModalOpen}
+              onOpenDevInspector={() => setIsDevInspectorOpen(true)}
+              ownerDocument={doc}
+              ownerWindow={win}
+            />
           )}
 
-          {mode !== "home" && (
+          {(mode === "teacher" || mode === "student") && (
             <button
               type="button"
               data-testid="quick-join-class-btn"
@@ -1058,7 +1191,36 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
 
               {mode === "whiteboard" && activeNotebook && (
-                <div style={{ width: "100%", height: "100%", position: "relative" }}>
+                <div
+                  data-testid="dsa-canvas-dropzone"
+                  style={{ width: "100%", height: "100%", position: "relative" }}
+                  onDragOver={(e) => {
+                    if (
+                      e.dataTransfer?.types &&
+                      Array.from(e.dataTransfer.types).includes(
+                        DSA_COMPONENT_DRAG_MIME,
+                      )
+                    ) {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "copy";
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const raw = e.dataTransfer?.getData(DSA_COMPONENT_DRAG_MIME);
+                    if (!raw) return;
+                    e.preventDefault();
+                    try {
+                      const payload = JSON.parse(raw) as PaletteDragPayload;
+                      dsaMcpStatus.executeDsaAction(
+                        payload.toolName,
+                        payload.args,
+                        { clientX: e.clientX, clientY: e.clientY },
+                      );
+                    } catch {
+                      // Ignore invalid drag payload
+                    }
+                  }}
+                >
                   <SharedWhiteboardCanvas
                     key={activeNotebook.id}
                     role="teacher"
@@ -1066,30 +1228,32 @@ export const AppShell: React.FC<AppShellProps> = ({
                     initialElements={initialNotebookElements}
                     onSceneChange={handleWhiteboardSceneChange}
                     onExcalidrawAPI={(api) => setStandaloneApi(api)}
-                  >
-                    {standaloneApi && (
-                      <SmartZeroErrorBoundary componentName="SmartZeroAITeachingAgent">
-                        <AITeachingAgent excalidrawAPI={standaloneApi} hideHeader={true} />
-                      </SmartZeroErrorBoundary>
-                    )}
-                  </SharedWhiteboardCanvas>
-
-                  <NotebookWorkspaceBar
-                    excalidrawAPI={standaloneApi}
-                    activeNotebook={activeNotebook}
-                    onSelectNotebook={(nb) => {
-                      setActiveNotebookId(nb.id, win);
-                      setActiveNotebook(nb);
-                      setNotebooksVersion((v) => v + 1);
-                    }}
-                    userId={effectiveUser?.id}
-                    userToken={effectiveUser?.token}
-                    apiBaseUrl={apiBaseUrl}
-                    ownerDocument={doc}
-                    ownerWindow={win}
                   />
 
-                  {/* Whiteboard Pages Manager (Bottom-Left Drawer, clear of AI Composer) */}
+                  <DsaComponentPalette
+                    isOpen={isPaletteOpen}
+                    onToggleOpen={setIsPaletteOpen}
+                    dsaState={dsaMcpStatus.dsaState}
+                    onExecuteAction={dsaMcpStatus.executeDsaAction}
+                  />
+
+                  <DsaContextualToolbar
+                    dsaState={dsaMcpStatus.dsaState}
+                    canUndo={dsaMcpStatus.canUndo}
+                    canRedo={dsaMcpStatus.canRedo}
+                    onExecuteAction={dsaMcpStatus.executeDsaAction}
+                    onUndo={dsaMcpStatus.undoDsa}
+                    onRedo={dsaMcpStatus.redoDsa}
+                    ownerDocument={doc}
+                  />
+
+                  <DsaDeveloperInspector
+                    isOpen={isDevInspectorOpen}
+                    onClose={() => setIsDevInspectorOpen(false)}
+                    status={dsaMcpStatus}
+                  />
+
+                  {/* Whiteboard Pages Manager (Bottom-Left Drawer, clear of Excalidraw Zoom Bar) */}
                   <WhiteboardPagesBar
                     excalidrawAPI={standaloneApi}
                     lessonId={activeNotebook.id}
@@ -1099,6 +1263,110 @@ export const AppShell: React.FC<AppShellProps> = ({
                     ownerDocument={doc}
                     ownerWindow={win}
                   />
+
+                  {dsaMcpStatus.interactionMode !== "practice" && (
+                    <LearningSessionCard
+                      session={dsaMcpStatus.learningSession}
+                      replayFlashVersion={dsaMcpStatus.replayFlashVersion}
+                      ownerWindow={win}
+                      onNavigate={dsaMcpStatus.navigateLearning}
+                    />
+                  )}
+
+                  {/* Minimalist Non-blocking Empty-State Prompt */}
+                  {!hasCanvasContent &&
+                    !(dsaMcpStatus.interactionMode !== "practice" && dsaMcpStatus.learningSession) && (
+                    <div
+                      data-testid="dsa-empty-state"
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        pointerEvents: "none",
+                        zIndex: SZ_LAYERS.FLOATING_CONTROLS - 1,
+                        padding: "24px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          maxWidth: "380px",
+                          padding: "18px 22px",
+                          borderRadius: "12px",
+                          border: "1px solid #e4e4e7",
+                          background: "rgba(255, 255, 255, 0.94)",
+                          textAlign: "center",
+                          pointerEvents: "auto",
+                          boxShadow: "0 1px 2px rgba(9, 9, 11, 0.04), 0 8px 24px rgba(9, 9, 11, 0.06)",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: "14px",
+                            fontWeight: 600,
+                            color: "#18181b",
+                            marginBottom: "6px",
+                          }}
+                        >
+                          Start with a data structure or connect AI
+                        </div>
+                        <p
+                          style={{
+                            margin: "0 0 14px",
+                            fontSize: "12.5px",
+                            lineHeight: 1.48,
+                            color: "#71717a",
+                          }}
+                        >
+                          Add arrays, pointers, and variables to sketch, or connect an AI tutor to walk through steps live.
+                        </p>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            justifyContent: "center",
+                            gap: "8px",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            data-testid="empty-state-open-palette-btn"
+                            onClick={() => setIsPaletteOpen(true)}
+                            style={{
+                              padding: "7px 14px",
+                              fontSize: "12px",
+                              fontWeight: 600,
+                              color: "#ffffff",
+                              backgroundColor: "#2563eb",
+                              border: "none",
+                              borderRadius: "8px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Add component
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="empty-state-connect-mcp-btn"
+                            onClick={() => setIsMcpModalOpen(true)}
+                            style={{
+                              padding: "7px 14px",
+                              fontSize: "12px",
+                              fontWeight: 500,
+                              color: "#18181b",
+                              backgroundColor: "#ffffff",
+                              border: "1px solid #e4e4e7",
+                              borderRadius: "8px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Connect AI
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -1197,7 +1465,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               ? "Student Sign In"
               : authModalRole === "personal"
                 ? "Personal Account"
-                : "Sign In to Smart Zero"
+                : "Sign In to DSA Notebook"
         }
         subtitle="Access your personalized workspace, classes & notebook library"
         maxWidth={460}
@@ -1223,12 +1491,12 @@ export const AppShell: React.FC<AppShellProps> = ({
         />
       </SmartZeroModal>
 
-      {/* About SMART ZERO Modal */}
+      {/* About DSA Notebook Modal */}
       <SmartZeroModal
         isOpen={isAboutModalOpen}
         onClose={() => setIsAboutModalOpen(false)}
-        title="About SMART ZERO"
-        subtitle="LEARN BY SEEING."
+        title="About DSA Notebook"
+        subtitle="MCP-FIRST VISUAL DSA WHITEBOARD"
         maxWidth={440}
         testId="about-smart-zero-modal"
         ownerDocument={doc}
@@ -1252,10 +1520,10 @@ export const AppShell: React.FC<AppShellProps> = ({
       >
         <div style={{ fontSize: "13.5px", lineHeight: 1.6, color: "#334155" }}>
           <p style={{ marginTop: 0 }}>
-            <strong>SMART ZERO</strong> is an interactive Smart Digital Whiteboard platform designed for visual learning, structured diagrams, step-by-step algorithm walkthroughs, and collaborative teaching.
+            <strong>DSA Notebook</strong> is an interactive Excalidraw-style whiteboard that exposes live, stateful Data Structures and Algorithms components over the Model Context Protocol (MCP).
           </p>
           <p style={{ marginBottom: 0, color: "#64748b", fontSize: "12.5px" }}>
-            Draw freely, organize multi-page notebooks, run interactive Teacher Studio sessions, or join live classrooms as a student.
+            Connect Claude, Gemini, or any MCP client without entering API keys—or draw, annotate, and explore notebooks directly on the canvas.
           </p>
         </div>
       </SmartZeroModal>

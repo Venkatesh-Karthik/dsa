@@ -38,7 +38,7 @@ describe("SMART ZERO AppShell Experience Router", () => {
     window.history.replaceState({}, "", "/");
   });
 
-  it("renders SMART ZERO homepage as central notebook library without global mode tabs or duplicate branding", () => {
+  it("launches directly into the DSA Notebook whiteboard on '/' with MCP status and keeps legacy library at '/classroom'", () => {
     window.localStorage.clear();
     window.history.replaceState({}, "", "/");
 
@@ -48,21 +48,14 @@ describe("SMART ZERO AppShell Experience Router", () => {
       </Router>,
     );
 
-    expect(screen.getByTestId("smart-zero-homepage")).toBeInTheDocument();
-    expect(screen.queryByTestId("experience-mode-nav")).not.toBeInTheDocument();
-    expect(screen.getByTestId("home-notebook-empty-state")).toBeInTheDocument();
-    expect(screen.getByTestId("home-create-notebook-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("home-teacher-entry-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("home-student-entry-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("home-personal-entry-btn")).toBeInTheDocument();
-
-    // Guest clicks Create a Notebook -> enters whiteboard immediately without login
-    fireEvent.click(screen.getByTestId("home-create-notebook-btn"));
+    expect(screen.getByText("DSA Notebook")).toBeInTheDocument();
     expect(screen.getByTestId("mock-standalone-canvas")).toBeInTheDocument();
     expect(screen.getByTestId("notebook-workspace-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("mcp-status-btn")).toBeInTheDocument();
 
-    // Returning to Notebooks shows the newly created Notebook 1 in the homepage library
+    // Switching to Notebooks opens the legacy library/classroom landing view
     fireEvent.click(screen.getByTestId("switch-mode-home-btn"));
+    expect(screen.getByTestId("smart-zero-homepage")).toBeInTheDocument();
     expect(screen.getByTestId("home-notebook-grid")).toBeInTheDocument();
     expect(screen.getByText("Notebook 1")).toBeInTheDocument();
   });
@@ -80,7 +73,7 @@ describe("SMART ZERO AppShell Experience Router", () => {
     );
 
     expect(screen.getByTestId("app-shell-navbar")).toBeInTheDocument();
-    expect(screen.getByText("SMART ZERO")).toBeInTheDocument();
+    expect(screen.getByText("DSA Notebook")).toBeInTheDocument();
     expect(screen.getByTestId("switch-mode-teacher-btn")).toBeInTheDocument();
     expect(screen.getByTestId("switch-mode-whiteboard-btn")).toBeInTheDocument();
     expect(screen.queryByTestId("switch-mode-student-btn")).not.toBeInTheDocument();

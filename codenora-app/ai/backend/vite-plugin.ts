@@ -13,6 +13,8 @@ import { platformRouter } from "../../../server/api/router";
 import { registerAllRoutes } from "../../../server/index";
 import { runMigrations } from "../../../server/db/migrator";
 import { sessionHub } from "../../../server/ws/sessionHub";
+import { dsaBridgeHub } from "../../../server/mcp/dsaBridgeHub";
+import { createMcpHttpHandler } from "../../../server/mcp/httpTransport";
 
 import {
   handleTeachingRequest,
@@ -86,6 +88,7 @@ export function platformBackendPlugin(): Plugin {
           (server.httpServer as any).keepAliveTimeout = 300000;
         }
         sessionHub.attach(server.httpServer);
+        dsaBridgeHub.attach(server.httpServer);
       }
     },
     configurePreviewServer(server) {
@@ -119,6 +122,7 @@ export function platformBackendPlugin(): Plugin {
           (server.httpServer as any).keepAliveTimeout = 300000;
         }
         sessionHub.attach(server.httpServer);
+        dsaBridgeHub.attach(server.httpServer);
       }
     },
   };
@@ -139,9 +143,36 @@ export function aiTeachingBackendPlugin(
   }
 
   ensurePlatformInitialized();
+  const handleMcpHttp = createMcpHttpHandler(dsaBridgeHub);
 
   const middleware: Connect.NextHandleFunction = (req, res, next) => {
     const url = req.url ? req.url.split("?")[0] : "";
+    if (url === "/mcp") {
+      handleMcpHttp(req, res).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error("[dsa-notebook-mcp] HTTP error:", err);
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "Internal MCP error." }));
+        }
+      });
+      return;
+    }
+
+    if (url.startsWith("/api/mcp-bridge")) {
+      dsaBridgeHub.handleBridgeHttp(req, res).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error("[dsa-notebook-mcp] Bridge error:", err);
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ ok: false, error: { code: "BRIDGE_ERROR", message: "Internal bridge error." } }));
+        }
+      });
+      return;
+    }
+
     if (url === "/api/ai/teach") {
       handleTeachingRequest(req, res, { provider: options?.provider }).catch(
         (err) => {
@@ -240,6 +271,7 @@ export function aiTeachingBackendPlugin(
           (server.httpServer as any).keepAliveTimeout = 300000;
         }
         sessionHub.attach(server.httpServer);
+        dsaBridgeHub.attach(server.httpServer);
       }
     },
     configurePreviewServer(server) {
@@ -255,6 +287,7 @@ export function aiTeachingBackendPlugin(
           (server.httpServer as any).keepAliveTimeout = 300000;
         }
         sessionHub.attach(server.httpServer);
+        dsaBridgeHub.attach(server.httpServer);
       }
     },
   };
